@@ -31,7 +31,6 @@ class Engine:
         self.workers = 0
         self.model_name = None
         self.model_path = None
-        self.bg_sem = None
         self.inflight = {}
         self.bg_running = set()
         self.wake = asyncio.Event()
@@ -62,9 +61,14 @@ class Engine:
             self.pool = concurrent.futures.ProcessPoolExecutor(
                 max_workers=workers, initializer=worker.init_worker, initargs=(19,))
             self.workers = workers
-            self.bg_sem = asyncio.Semaphore(workers)
             if old:
                 old.shutdown(wait=False, cancel_futures=True)
+        if not s["auto_detect"]:
+            # background detection is off: queued background items belong in the backlog,
+            # where the batch tasks find them (task batches keep running)
+            parked = self.db.park_background()
+            if parked:
+                log.info("auto detect is off: %d queued items moved to the backlog", parked)
         if s["model"] != self.model_name:
             try:
                 self.model_path = await asyncio.to_thread(models.ensure_model, self.config.model_dir, s["model"])
@@ -158,11 +162,11 @@ class Engine:
         while True:
             try:
                 s = self.db.settings()
-                paused = self._paused(s)
                 rows = [r for r in self.db.next_pending(64, self.kinds(s))
                         if (r["kind"], r["id"]) not in self.bg_running]
-                if paused:
-                    # the pause window holds background work, not batches you started yourself
+                if self._paused(s) or not s["auto_detect"]:
+                    # the pause window and "auto detect off" hold background work,
+                    # not batches you started yourself
                     rows = [r for r in rows if r["priority"] >= 2]
                     if not rows:
                         await self._sleep(60)
@@ -171,12 +175,15 @@ class Engine:
                     await self._sleep(30)
                     continue
                 for r in rows:
-                    await self.bg_sem.acquire()
+                    # Slots are counted against self.workers on every pass (no semaphore):
+                    # apply_settings can change the worker count while we wait here.
+                    while len(self.bg_running) >= self.workers:
+                        await asyncio.sleep(0.1)
                     key = (r["kind"], r["id"])
                     self.bg_running.add(key)
                     asyncio.get_running_loop().create_task(self._bg_one(key))
-                # let the batch drain a bit before fetching the next one
-                while len(self.bg_running) > self.workers:
+                # wait for a free slot before fetching the next rows
+                while len(self.bg_running) >= self.workers:
                     await asyncio.sleep(0.2)
             except asyncio.CancelledError:
                 raise
@@ -194,12 +201,15 @@ class Engine:
             await asyncio.sleep(15)
         except StashError as exc:
             self.db.mark_error(kind, mid, exc)
+        except asyncio.CancelledError:
+            # the old pool was shut down (worker count changed): the row stays pending
+            # and the loop picks it up again with the new pool
+            pass
         except Exception as exc:  # noqa: BLE001
             log.warning("detect %s %s failed: %s", kind, mid, exc)
             self.db.mark_error(kind, mid, exc)
         finally:
             self.bg_running.discard(key)
-            self.bg_sem.release()
 
     async def _sleep(self, seconds):
         self.wake.clear()
@@ -251,15 +261,18 @@ class Engine:
         found = 0
         for group in groups:
             since = None if full else self.db.get_meta("wm_" + group)
+            # The very first listing of a group (fresh install) is the whole library:
+            # it goes into the backlog for the batch tasks, not into the background queue.
+            st = "backlog" if since is None else status
             newest = since or ""
             batch = []
             async for kind, mid, updated in self.stash.list_changed(group, since):
                 batch.append((kind, mid, updated))
                 newest = max(newest, updated or "")
                 if len(batch) >= 500:
-                    found += self.db.bulk_seen(batch, status)
+                    found += self.db.bulk_seen(batch, st)
                     batch = []
-            found += self.db.bulk_seen(batch, status)
+            found += self.db.bulk_seen(batch, st)
             if newest:
                 self.db.set_meta("wm_" + group, newest)
         self.last_poll = time.time()

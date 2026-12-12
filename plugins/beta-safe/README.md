@@ -66,7 +66,7 @@ The page has a **preview**: enter an image id and try the unsaved settings on it
 
 ## Detection
 
-- New and changed images, scenes, performers, galleries and groups are picked up automatically every 10 minutes and detected in the background. You can also start this manually: Tasks page → *Detect new media*.
+- New and changed images, scenes, performers, galleries and groups are picked up automatically every 10 minutes and detected in the background. You can also start this manually: Tasks page → *Detect new media*. With *Automatically detect new and changed media* switched off, nothing runs in the background; queued items move to the backlog and only the batch tasks detect them. On a fresh install the whole library goes into the backlog, not into the background queue.
 - Everything older sits in a **backlog**, which only the batch tasks work on, so you decide when and how much runs:
 
   | Task (Settings → Tasks → Plugin tasks) | What it does |
