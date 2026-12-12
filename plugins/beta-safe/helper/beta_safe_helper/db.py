@@ -283,6 +283,12 @@ class DB:
             raise
         return len(rows)
 
+    def park_background(self):
+        """Move items queued by the background poll (not by a task batch) into the backlog."""
+        cur = self.db.execute("UPDATE media SET status='backlog', priority=0 "
+                              "WHERE status='pending' AND batch IS NULL AND priority < 2")
+        return cur.rowcount
+
     def batch_counts(self, batch):
         out = {}
         for r in self.db.execute("SELECT status, count(*) n FROM media WHERE batch=? GROUP BY status", (batch,)):
