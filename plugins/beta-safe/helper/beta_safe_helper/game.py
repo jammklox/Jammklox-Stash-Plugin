@@ -36,7 +36,7 @@ MODES = {
 WRAPPERS = ["none", "time_attack", "sudden_death"]
 EFFECTS_RIGHT = ["confetti", "spray", "balloons", "fireworks", "hearts", "sparkles", "emoji", "stickers"]
 EFFECTS_WRONG = ["rain", "glass", "shake", "deflate", "wilt", "thumbs", "stickers"]
-STICKER_SETS = ("right", "wrong", "both")
+STICKER_SETS = ("right", "wrong", "both", "censor")   # censor: Beta Safe "Sticker" effect
 MILESTONES = (5, 10, 25, 50, 100)
 
 FEEDBACK = {
@@ -1477,7 +1477,8 @@ class GameManager:
             raise ValueError("bad sticker set")
         if len(data) > 2 * 1024 * 1024:
             raise ValueError("sticker too large (max 2 MB)")
-        png = await self.engine._run(worker.make_sticker, data)
+        # censor stickers cover areas of full-size pictures: keep them sharper
+        png = await self.engine._run(worker.make_sticker, data, 1024 if which == "censor" else 256)
         base = re.sub(r"[^A-Za-z0-9._-]+", "-", os.path.splitext(filename or "sticker")[0])[:40] or "sticker"
         name = "%s-%s.png" % (base, uuid.uuid4().hex[:4])
         with open(self.sticker_path(which, name), "wb") as fh:

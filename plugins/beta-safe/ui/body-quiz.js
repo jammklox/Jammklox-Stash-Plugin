@@ -1249,7 +1249,7 @@
 
   // -------------------------------------------------------------- stickers
   function renderStickers(body) {
-    var sets = [["right", "When right"], ["wrong", "When wrong"], ["both", "Both"]];
+    var sets = [["right", "When right"], ["wrong", "When wrong"], ["both", "Both"], ["censor", "Censor stickers (Beta Safe effect \u0027Sticker\u0027 - one is picked per covered area; none uploaded = pink heart)"]];
     append(body, h("p", {}, "Small pictures with a transparent background (PNG, WebP or GIF, at most 2 MB) fly across the screen with the 'Stickers' effect. " +
       "They are kept in /var/lib/beta-safe/stickers/ on the server - files dropped there directly work too."));
     sets.forEach(function (s) {
