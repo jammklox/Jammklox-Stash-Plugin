@@ -25,7 +25,7 @@ LABELS = [
     "BUTTOCKS_COVERED",
 ]
 
-EFFECTS = ["none", "blur", "pixelate", "bar"]
+EFFECTS = ["none", "blur", "pixelate", "bar", "zoom", "sticker"]
 SHAPES = ["rect", "ellipse"]
 FALLBACKS = ["none", "light", "full"]
 

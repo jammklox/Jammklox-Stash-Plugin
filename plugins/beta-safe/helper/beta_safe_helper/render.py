@@ -6,9 +6,10 @@ look the same.
 
 import io
 import math
+import os
 import random
 
-from PIL import Image, ImageDraw, ImageFilter, ImageOps
+from PIL import Image, ImageChops, ImageDraw, ImageFilter, ImageOps
 
 Image.MAX_IMAGE_PIXELS = 300_000_000
 
@@ -58,6 +59,104 @@ def _blur(region, strength):
     return region.filter(ImageFilter.GaussianBlur(radius / 2)).filter(ImageFilter.GaussianBlur(radius / 2))
 
 
+def _bulge(region, strength):
+    """Lens bulge: the centre of the ellipse is magnified, its edge meets the untouched picture.
+
+    Source radius r_src = r * ((1 - s) + s * r) for r < 1: magnification 1 / (1 - s) in the
+    middle (1.3x at strength 1, 4x at 100), exactly 1 at the edge, so there is no seam.
+    """
+    import numpy as np
+
+    w, h = region.size
+    if w < 4 or h < 4:
+        return region
+    s = 0.25 + 0.5 * (max(1, min(100, strength)) / 100.0)
+    a = np.asarray(region, dtype=np.float32)
+    yy, xx = np.mgrid[0:h, 0:w].astype(np.float32)
+    u = (xx + 0.5) / w * 2 - 1
+    v = (yy + 0.5) / h * 2 - 1
+    r = np.sqrt(u * u + v * v)
+    f = np.where(r < 1, (1 - s) + s * r, 1.0)
+    sx = np.clip((u * f + 1) / 2 * w - 0.5, 0, w - 1)
+    sy = np.clip((v * f + 1) / 2 * h - 0.5, 0, h - 1)
+    x0 = np.floor(sx).astype(np.int32)
+    y0 = np.floor(sy).astype(np.int32)
+    x1 = np.minimum(x0 + 1, w - 1)
+    y1 = np.minimum(y0 + 1, h - 1)
+    wx = (sx - x0)[..., None]
+    wy = (sy - y0)[..., None]
+    out = (a[y0, x0] * (1 - wx) * (1 - wy) + a[y0, x1] * wx * (1 - wy)
+           + a[y1, x0] * (1 - wx) * wy + a[y1, x1] * wx * wy)
+    return Image.fromarray(np.clip(out + 0.5, 0, 255).astype(np.uint8), "RGB")
+
+
+# ------------------------------------------------------------- sticker censor
+_STICKERS = {}       # sticker dir -> (fingerprint, [RGBA images cropped to their content])
+_BUILTIN = []
+
+
+def _builtin_sticker():
+    """Pink heart with a white rim: used when no censor sticker was uploaded."""
+    if not _BUILTIN:
+        size = 256
+        heart = Image.new("L", (size, size), 0)
+        ImageDraw.Draw(heart).polygon(_heart(size - 24, size - 24), fill=255)
+        heart = ImageChops.offset(heart, 12, 12)
+        rim = heart.filter(ImageFilter.MaxFilter(15))
+        img = Image.new("RGBA", (size, size), (0, 0, 0, 0))
+        img.paste((255, 255, 255, 255), (0, 0), rim)
+        img.paste((232, 62, 140, 255), (0, 0), heart)
+        _BUILTIN.append(img.crop(img.getbbox()))
+    return _BUILTIN[0]
+
+
+def censor_stickers(sticker_dir, fingerprint=""):
+    """The uploaded censor stickers (cached per worker until the folder changes)."""
+    if not sticker_dir:
+        return []
+    cached = _STICKERS.get(sticker_dir)
+    if cached and cached[0] == fingerprint:
+        return cached[1]
+    images = []
+    try:
+        names = sorted(os.listdir(sticker_dir))
+    except OSError:
+        names = []
+    for name in names:
+        if name.startswith(".") or not name.lower().endswith((".png", ".webp", ".gif")):
+            continue
+        try:
+            with Image.open(os.path.join(sticker_dir, name)) as im:
+                im.seek(0)
+                rgba = im.convert("RGBA")
+            box = rgba.getbbox()
+            if box:
+                images.append(rgba.crop(box))
+        except Exception:  # noqa: BLE001  (a broken file must not break censoring)
+            continue
+    _STICKERS[sticker_dir] = (fingerprint, images)
+    return images
+
+
+def _sticker_over(img, x0, y0, x1, y1, stickers, seed):
+    """Paste a sticker over the box, centred and slightly rotated. The choice and angle come
+    from `seed` (label + box position), so thumbnail and full image get the same sticker."""
+    rng = random.Random(seed)
+    st = rng.choice(stickers) if stickers else _builtin_sticker()
+    st = st.rotate(rng.uniform(-12, 12), resample=Image.BICUBIC, expand=True)
+    box = st.getbbox()
+    if box:
+        st = st.crop(box)
+    w, h = x1 - x0, y1 - y0
+    sw, sh = st.size
+    cover, contain = max(w / sw, h / sh), min(w / sw, h / sh)
+    scale = min(cover, contain * 1.6) * 1.05
+    size = (max(2, int(sw * scale)), max(2, int(sh * scale)))
+    st = st.resize(size, Image.LANCZOS)
+    cx, cy = (x0 + x1) // 2, (y0 + y1) // 2
+    img.paste(st, (cx - size[0] // 2, cy - size[1] // 2), st)
+
+
 def _effect(region, rule):
     effect = rule.get("effect")
     strength = rule.get("strength", 70)
@@ -65,6 +164,11 @@ def _effect(region, rule):
         return _pixelate(region, strength)
     if effect == "bar":
         return Image.new("RGB", region.size, rule.get("color") or "#000000")
+    if effect == "zoom":
+        return _bulge(region, strength)
+    if effect == "sticker":
+        # the sticker goes on top in censor(); underneath a blur covers its transparent parts
+        return _blur(region, max(1, strength * 0.6))
     return _blur(region, strength)
 
 
@@ -88,6 +192,7 @@ def censor(img, dets, preset):
     width, height = img.size
     img = img.copy()
     applied = 0
+    stickers = None       # loaded on first use
     # big boxes first so small, more specific boxes end up on top
     for label, score, x, y, w, h in sorted(dets or [], key=lambda d: -(d[4] * d[5])):
         rule = rules.get(label)
@@ -102,6 +207,10 @@ def censor(img, dets, preset):
             continue
         region = img.crop((x0, y0, x1, y1))
         img.paste(_effect(region, rule), (x0, y0), _mask(region.size, shape))
+        if rule.get("effect") == "sticker":
+            if stickers is None:
+                stickers = censor_stickers(preset.get("sticker_dir"), preset.get("sticker_fp", ""))
+            _sticker_over(img, x0, y0, x1, y1, stickers, "%s|%.3f|%.3f|%.3f" % (label, x, y, w))
         applied += 1
     if not applied:
         fallback = preset.get("fallback") or "none"

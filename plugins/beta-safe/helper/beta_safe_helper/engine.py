@@ -111,8 +111,27 @@ class Engine:
 
     @staticmethod
     def _key(preset, row):
-        det = hashlib.sha1(("%s|%s" % (row["source_sha"], row["model"])).encode()).hexdigest()[:10]
+        # sticker_fp: presets with the sticker effect re-render when the censor stickers change
+        det = hashlib.sha1(("%s|%s|%s" % (row["source_sha"], row["model"], preset.get("sticker_fp", "")))
+                           .encode()).hexdigest()[:10]
         return "%s_%s" % (preset["hash"], det)
+
+    def _with_stickers(self, preset):
+        """Presets using the sticker effect get the censor sticker folder and its fingerprint."""
+        if not any((r or {}).get("effect") == "sticker" for r in (preset.get("rules") or {}).values()):
+            return preset
+        folder = os.path.join(self.config.data_dir, "stickers", "censor")
+        now = time.time()
+        cached = getattr(self, "_sticker_fp", None)
+        if not cached or now - cached[0] > 10:
+            try:
+                names = sorted(n for n in os.listdir(folder) if not n.startswith("."))
+                body = "|".join("%s:%d" % (n, os.path.getmtime(os.path.join(folder, n))) for n in names)
+            except OSError:
+                body = ""
+            cached = (now, hashlib.sha1(body.encode()).hexdigest()[:8])
+            self._sticker_fp = cached
+        return dict(preset, sticker_dir=folder, sticker_fp=cached[1])
 
     @staticmethod
     def _write(path, data):
@@ -284,7 +303,7 @@ class Engine:
     async def censored(self, kind, mid, full=False, preset=None):
         """Return (path_or_bytes, etag). Never returns the original."""
         s = self.db.settings()
-        preset = preset or self.active_preset(s)
+        preset = self._with_stickers(preset or self.active_preset(s))
         quality = s["jpeg_quality"]
         variant = "full" if full else "thumb"
         max_side = s["full_max_side"] if full else 0
@@ -345,7 +364,7 @@ class Engine:
             row = await self.detect_item(kind, mid, data)
         dets = json.loads(row["dets"])
         s = self.db.settings()
-        return await self._run(worker.render_censored, data, dets, preset, 0, s["jpeg_quality"])
+        return await self._run(worker.render_censored, data, dets, self._with_stickers(preset), 0, s["jpeg_quality"])
 
     # ---------------------------------------------------------------- jobs
     HEARTBEAT = 15.0     # a task-started batch stops when its Stash task has not pinged for this long

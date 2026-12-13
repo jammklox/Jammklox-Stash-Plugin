@@ -262,7 +262,7 @@
       var off = r.effect === "none";
       return h("tr", { class: off ? "bs-off" : "" },
         h("td", {}, pretty(label)),
-        h("td", {}, sel(r.effect, [["none", "-"], ["blur", "Blur"], ["pixelate", "Pixelate"], ["bar", "Bar"]],
+        h("td", {}, sel(r.effect, [["none", "-"], ["blur", "Blur"], ["pixelate", "Pixelate"], ["bar", "Bar"], ["zoom", "Zoom (bulge)"], ["sticker", "Sticker"]],
           function (v) { set("effect", v); })),
         h("td", {}, off ? null : num(r.strength, 1, 100, 1, function (v) { set("strength", v); })),
         h("td", {}, off ? null : num(Math.round((r.padding || 0) * 100), 0, 100, 5, function (v) { set("padding", v / 100); })),
@@ -307,6 +307,8 @@
           h("thead", {}, h("tr", {}, h("th", {}, "Body part"), h("th", {}, "Effect"), h("th", { title: "1-100" }, "Strength"),
             h("th", { title: "Box enlarged by this percentage" }, "Padding %"), h("th", { title: "Minimum NudeNet confidence" }, "Min. score"), h("th", {}, "Color"))),
           h("tbody", {}, rows)),
+        h("p", { class: "text-muted small" }, "Zoom (bulge): the area is magnified like under a lens - strength = how much (1.3x to 4x in the middle); a padding of 50 % or more gives it room. " +
+          "Sticker: a sticker covers the area - upload your own under Body Quiz → Stickers & effects → Censor stickers (otherwise a pink heart); strength = blur under the sticker's transparent parts."),
         h("div", { class: "bs-row" },
           h("button", { class: "btn btn-primary btn-sm mr-2", onclick: function () { save(false); } }, "Save"),
           h("button", { class: "btn btn-secondary btn-sm mr-2", onclick: function () { save(true); } }, "Save as new preset"),

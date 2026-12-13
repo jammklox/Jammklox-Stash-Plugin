@@ -144,7 +144,8 @@ Browser ─► helper :9998 (server.py dispatch)
   - Postprocessing: output `(1, 22, N)`, per-row max class score, class-agnostic NMS at IoU 0.45.
   - Labels are in `presets.LABELS`, in class-index order.
 - **`render.py`:**
-  - Every effect is relative to its box (blur radius, pixelate block count), so thumbnail and full image look the same.
+  - Every effect is relative to its box (blur radius, pixelate block count, bulge), so thumbnail and full image look the same.
+  - `zoom`: lens bulge with numpy (source radius `r·((1−s)+s·r)`, 1.3–4× in the middle, seamless at the edge). `sticker`: blur underneath, then a sticker from `stickers/censor/` (or a built-in heart), picked and rotated from a seed of label + box, so thumbnail and full image match. The engine adds the folder and a fingerprint of its files to such presets (`_with_stickers`); the fingerprint is part of the cache key, so new stickers show without cleaning the cache.
   - The ellipse mask is feathered.
   - When no rule matches, the preset's `fallback` applies: `none`, `light` or `full`.
 
@@ -159,6 +160,7 @@ beta-safe.db     media(kind,id,status,priority,batch,stash_updated,source_sha,mo
                  players, game_presets, games, answers, mastery, achievements, stories, story_steps
 cache/
 stickers/{right,wrong,both}/   Body Quiz stickers (≤256 px PNG/WebP/GIF)
+stickers/censor/               Beta Safe "sticker" effect (≤1024 px)
 ```
 
 - The bootstrap configuration comes from environment variables set in the systemd unit: `BETA_SAFE_DATA`, `BETA_SAFE_PORT` and `BETA_SAFE_STASH_CONFIG`.

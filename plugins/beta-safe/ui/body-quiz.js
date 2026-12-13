@@ -331,6 +331,12 @@
   function imgEl(src, cls, onclick) {
     var img = h("img", { class: cls || "bq-img", src: url(src), draggable: "false", onclick: onclick });
     img.addEventListener("error", function () { img.classList.add("bq-img-error"); });
+    // the natural size lets CSS enlarge small cutouts on big screens (at most 3x, see body-quiz.css)
+    img.addEventListener("load", function () {
+      img.style.setProperty("--nw", img.naturalWidth + "px");
+      img.style.setProperty("--nh", img.naturalHeight + "px");
+      img.classList.add("loaded");
+    });
     return img;
   }
 
@@ -341,20 +347,25 @@
   function questionView(g) {
     var r = g.round;
     var fb = g.phase === "feedback" ? g.result : null;
-    var box = h("div", { class: "bq-q bq-q-" + r.type });
+    var box = h("div", { class: "bq-q bq-q-" + r.type + (fb ? " bq-answered" : "") });
     var timer = r.limit && !fb ? h("div", { class: "bq-timer" }, h("div", { class: "bq-timer-bar" })) : null;
     append(box, timer);
+    // Two parts: the pictures (vis) and the controls / result (side). Wide screens show them
+    // side by side (CSS container query on .bq-stage), narrow ones stacked.
+    var vis = h("div", { class: "bq-vis" });
+    var side = h("div", { class: "bq-side" });
+    append(box, h("div", { class: "bq-split" }, vis, side));
 
     if (r.type === "who") {
       var img = imgEl(r.images[0] + (g.zoom ? "?zoom=" + g.zoom : ""), "bq-img bq-img-main");
-      append(box, h("div", { class: "bq-imgwrap" }, img, fb ? favButton(r.images[0]) : null));
-      if (fb) append(box, feedbackView(g));
-      else if (r.text) append(box, textAnswer(g));
-      else append(box, h("div", { class: "bq-choices" }, (r.choices || []).map(function (c, i) {
+      append(vis, h("div", { class: "bq-imgwrap" }, img, fb ? favButton(r.images[0]) : null));
+      if (fb) append(side, feedbackView(g));
+      else if (r.text) append(side, textAnswer(g));
+      else append(side, h("div", { class: "bq-choices" }, (r.choices || []).map(function (c, i) {
         return h("button", { class: "btn btn-secondary bq-choice", onclick: function () { sendAnswer({ performer_id: c.id }); } },
           perfThumb(c, g.s.show_performer_img), h("span", {}, h("kbd", {}, i + 1), " " + c.name));
       })));
-      if (!fb && r.hints) append(box, h("div", { class: "bq-hints" },
+      if (!fb && r.hints) append(side, h("div", { class: "bq-hints" },
         g.hints.map(function (t) { return h("span", { class: "badge badge-info mr-1" }, t); }),
         h("button", { class: "btn btn-sm btn-outline-info", onclick: async function () {
           try {
@@ -378,9 +389,9 @@
         append(grid, h("div", { class: cls, onclick: fb ? null : function () { g.sel = i; render(); } },
           imgEl(src), h("div", { class: "bq-cell-label" }, name || "click, then pick a name")));
       });
-      append(box, grid);
+      append(vis, grid);
       if (!fb) {
-        append(box, h("div", { class: "bq-choices" }, r.choices.map(function (c) {
+        append(side, h("div", { class: "bq-choices" }, r.choices.map(function (c) {
           var used = Object.keys(g.pairs).some(function (k) { return String(g.pairs[k]) === String(c.id); });
           return h("button", { class: "btn bq-choice " + (used ? "btn-outline-secondary" : "btn-secondary"), onclick: function () {
             if (g.sel === null || g.sel === undefined) { var free = r.images.findIndex(function (_x, i) { return !g.pairs[i]; }); g.sel = free < 0 ? 0 : free; }
@@ -391,13 +402,13 @@
             render();
           } }, perfThumb(c, g.s.show_performer_img), h("span", {}, c.name));
         })));
-        append(box, h("button", { class: "btn btn-primary mt-2", disabled: Object.keys(g.pairs).length < r.images.length,
+        append(side, h("button", { class: "btn btn-primary mt-2 bq-check", disabled: Object.keys(g.pairs).length < r.images.length,
           onclick: function () { var p = {}; Object.keys(g.pairs).forEach(function (k) { p[k] = g.pairs[k]; }); sendAnswer({ pairs: p }); } }, "Check"));
-      } else append(box, feedbackView(g));
+      } else append(side, feedbackView(g));
     } else if (r.type === "find" || r.type === "odd") {
-      if (r.type === "find" && r.performer) append(box, h("div", { class: "bq-perf-card" },
+      if (r.type === "find" && r.performer) append(vis, h("div", { class: "bq-perf-card" },
         perfThumb(r.performer, g.s.show_performer_img), h("div", {}, "Which one is ", h("b", {}, r.performer.name), "'s?")));
-      if (r.type === "odd") append(box, h("div", { class: "bq-ask" }, "Three are from the same performer. Which one is not?"));
+      if (r.type === "odd") append(vis, h("div", { class: "bq-ask" }, "Three are from the same performer. Which one is not?"));
       var grid2 = h("div", { class: "bq-grid" });
       r.images.forEach(function (src, i) {
         var cls = "bq-cell";
@@ -409,18 +420,19 @@
           h("kbd", { class: "bq-kbd" }, i + 1), imgEl(src),
           fb && fb.solution.performers ? h("div", { class: "bq-cell-label" }, fb.solution.performers[i].name) : null));
       });
-      append(box, grid2);
-      if (fb) append(box, feedbackView(g));
+      append(vis, grid2);
+      if (fb) append(side, feedbackView(g));
+      else append(side, h("div", { class: "bq-ask text-muted bq-side-hint" }, "Click a picture or press its number."));
     } else if (r.type === "same") {
       var pair = h("div", { class: "bq-grid bq-pair" }, r.images.map(function (src, i) {
         return h("div", { class: "bq-cell" }, imgEl(src),
           fb && fb.solution.performers ? h("div", { class: "bq-cell-label" }, fb.solution.performers[i].name) : null);
       }));
-      append(box, pair);
-      if (!fb) append(box, h("div", { class: "bq-choices" },
+      append(vis, pair);
+      if (!fb) append(side, h("div", { class: "bq-choices" },
         h("button", { class: "btn btn-success bq-choice", onclick: function () { sendAnswer({ same: true }); } }, h("kbd", {}, "S"), " Same performer"),
         h("button", { class: "btn btn-danger bq-choice", onclick: function () { sendAnswer({ same: false }); } }, h("kbd", {}, "D"), " Different")));
-      else append(box, feedbackView(g));
+      else append(side, feedbackView(g));
     }
     return box;
   }
@@ -1098,8 +1110,18 @@
     append(body, h("div", { class: "card bq-card" }, h("div", { class: "card-body" },
       h("p", {}, "A strip round shows a story of one performer next to the questions: right answers go up (more explicit), wrong ones down (more clothed). " +
         "Reach the top for the win finale, the bottom for the lose finale."),
+      h("ol", { class: "bq-howto" },
+        h("li", {}, h("b", {}, "New story"), ": give it a name and pick the performer. Their pictures and scenes appear on the right."),
+        h("li", {}, "Click a level on the left (0 is the start, +1, +2 … more explicit, −1 … more clothed), then click pictures or scenes on the right to add them. Several per level are shown at random."),
+        h("li", {}, "Add levels with ", h("i", {}, "+ level up / + level down"), ". Optionally put a scene into ", h("i", {}, "win finale"), " and ", h("i", {}, "lose finale"), "."),
+        h("li", {}, h("b", {}, "Save"), ", go back to the list and press ", h("b", {}, "▶ Play"), ". To change the rules (choices, timer, steps per answer), make a preset with mode ", h("i", {}, "Strip round"), " on the Presets tab.")),
       h("div", { class: "bq-row" },
-        h("button", { class: "btn btn-primary btn-sm", onclick: function () { Q.storyEdit = { name: "New story", performer_ids: [], steps: [], _performer_ids: {} }; render(); } }, "New story"),
+        h("button", { class: "btn btn-primary", onclick: function () {
+          Q.storyEdit = { name: "New story", performer_ids: [], steps: [], _performer_ids: {} };
+          Q.storyBrowse = { kind: "image", page: 1, items: [], count: 0 };
+          Q.storyTarget = "1";
+          render();
+        } }, "+ New story"),
         h("button", { class: "btn btn-secondary btn-sm", title: "Folders <library>/.../stories/<story name>/<+1, +2, -1, 0, win, lose>/ - scan them in Stash first", onclick: async function () {
           try { var r = await api("game/stories/import", { method: "POST", body: {} }); flash("ok", "Imported " + r.stories.length + " folder stories (" + r.files + " files)"); loadStories(); }
           catch (e) { flash("error", e.message); }
@@ -1117,7 +1139,8 @@
       h("p", { class: "text-muted small" }, "Generated stories sort the performer's single-performer pictures by how explicit NudeNet finds them; pictures without nudity (or with the 'clothed' tag) become the minus side, random scene previews the win finale."))));
     append(body, h("table", { class: "table table-sm bq-table" },
       h("thead", {}, h("tr", {}, ["Story", "Performers", "Steps", "Levels", "Source", ""].map(function (x) { return h("th", {}, x); }))),
-      h("tbody", {}, Q.stories.map(function (s) {
+      h("tbody", {}, Q.stories.length ? null : h("tr", {}, h("td", { colspan: 6, class: "text-muted" }, "No stories yet - start with + New story, Import folder stories or Generate.")),
+        Q.stories.map(function (s) {
         return h("tr", {}, h("td", {}, s.name), h("td", {}, s.performers.map(function (p) { return p.name; }).join(", ")), h("td", {}, s.steps),
           h("td", {}, s.levels.join(" ")), h("td", {}, s.source),
           h("td", {}, h("button", { class: "btn btn-sm btn-secondary mr-1", onclick: function () { openStory(s.id); } }, "Edit"),
@@ -1138,7 +1161,7 @@
       var s = await api("game/stories/" + id);
       s._performer_ids = {};
       (Q.stories.filter(function (x) { return x.id === id; })[0] || { performers: [] }).performers.forEach(function (p) { s._performer_ids[p.id] = p.name; });
-      Q.storyEdit = s; Q.storyBrowse = { kind: "image", page: 1, items: [], count: 0 };
+      Q.storyEdit = s; Q.storyBrowse = { kind: "image", page: 1, items: [], count: 0 }; Q.storyTarget = "1";
       render(); browseStory();
     } catch (e) { flash("error", e.message); }
   }
@@ -1197,7 +1220,7 @@
       }), h("div", { class: "bq-row" },
         h("button", { class: "btn btn-sm btn-secondary", onclick: function () { Q.storyTarget = String(maxUp + 1); s._extra.push(String(maxUp + 1)); render(); } }, "+ level up"),
         h("button", { class: "btn btn-sm btn-secondary", onclick: function () { Q.storyTarget = String(maxDown - 1); s._extra.push(String(maxDown - 1)); render(); } }, "+ level down"),
-        h("span", { class: "text-muted small" }, "Click a level, then click pictures on the right to add them."))),
+        h("span", { class: "text-muted small" }, "Click a level, then click pictures or scenes in the list to add them."))),
       h("div", { class: "bq-browser" },
         h("div", { class: "bq-row" },
           h("select", { class: "form-control form-control-sm bq-inline", onchange: function (ev) { b.kind = ev.target.value; b.page = 1; browseStory(); } },
@@ -1226,7 +1249,7 @@
 
   // -------------------------------------------------------------- stickers
   function renderStickers(body) {
-    var sets = [["right", "When right"], ["wrong", "When wrong"], ["both", "Both"]];
+    var sets = [["right", "When right"], ["wrong", "When wrong"], ["both", "Both"], ["censor", "Censor stickers (Beta Safe effect \u0027Sticker\u0027 - one is picked per covered area; none uploaded = pink heart)"]];
     append(body, h("p", {}, "Small pictures with a transparent background (PNG, WebP or GIF, at most 2 MB) fly across the screen with the 'Stickers' effect. " +
       "They are kept in /var/lib/beta-safe/stickers/ on the server - files dropped there directly work too."));
     sets.forEach(function (s) {
