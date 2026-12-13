@@ -44,8 +44,15 @@
 .bq-lives { color: #e83e8c; letter-spacing: .1rem; }
 .bq-fire .bq-top { box-shadow: 0 0 1.2rem rgba(255,110,0,.6); }
 .bq-main { display: flex; gap: 1rem; flex: 1; }
-.bq-stage { flex: 1; min-width: 0; }
+.bq-stage { flex: 1; min-width: 0; container-type: inline-size; }
 .bq-q { display: flex; flex-direction: column; align-items: center; gap: .75rem; }
+/* question = pictures (vis) + controls/result (side): stacked by default, side by side when there is room */
+.bq-split { display: flex; flex-direction: column; align-items: center; gap: .75rem; width: 100%; }
+.bq-vis, .bq-side { display: flex; flex-direction: column; align-items: center; gap: .75rem; width: 100%; min-width: 0; }
+.bq-side:empty { display: none; }
+.bq-side-hint { display: none; }
+.bq-howto { padding-left: 1.3rem; margin-bottom: .75rem; }
+.bq-howto li { margin-bottom: .2rem; }
 .bq-ask { font-size: 1.2rem; }
 
 .bq-timer { width: 100%; max-width: 900px; height: .5rem; background: rgba(255,255,255,.1); border-radius: .25rem; overflow: hidden; }
@@ -54,7 +61,8 @@
 
 .bq-imgwrap { position: relative; }
 .bq-img { max-width: 100%; border-radius: .4rem; background: #0b0b0b; user-select: none; }
-.bq-img-main { max-height: 62vh; min-height: 200px; object-fit: contain; }
+/* --nw/--nh = natural size (set by imgEl): small cutouts grow up to 3x, never beyond the screen */
+.bq-img-main { height: min(62vh, calc(var(--nh, 400px) * 3)); width: auto; max-width: 100%; min-height: 120px; object-fit: contain; }
 .bq-img-error { min-width: 200px; min-height: 200px; }
 .bq-fav { position: absolute; top: .4rem; right: .4rem; background: rgba(0,0,0,.6); color: #fff; font-size: 1.3rem; line-height: 1; border-radius: 50%; }
 .bq-fav.on { color: #e83e8c; }
@@ -74,7 +82,7 @@
 .bq-cell.sel { border-color: #137cbd; }
 .bq-cell.right { border-color: #28a745; box-shadow: 0 0 .8rem rgba(40,167,69,.6); }
 .bq-cell.wrong { border-color: #dc3545; }
-.bq-cell .bq-img { max-height: 40vh; }
+.bq-cell .bq-img { width: min(100%, calc(var(--nw, 300px) * 3)); height: auto; max-height: 40vh; object-fit: contain; }
 .bq-cell .bq-kbd { position: absolute; top: .4rem; left: .5rem; }
 .bq-cell-label { margin-top: .25rem; font-weight: 600; }
 
@@ -116,7 +124,7 @@
 
 /* strip round */
 .bq-with-story { align-items: flex-start; }
-.bq-story { width: 38%; max-width: 640px; position: sticky; top: 4rem; }
+.bq-story { width: 36%; max-width: 1000px; position: sticky; top: 4rem; }
 .bq-story-name { font-weight: 600; margin-bottom: .3rem; }
 .bq-story-box { display: flex; gap: .5rem; }
 .bq-story-media { flex: 1; min-width: 0; max-height: 75vh; object-fit: contain; border-radius: .4rem; background: #000; }
@@ -129,10 +137,10 @@
 .bq-story-result { font-size: 2rem; font-weight: 800; text-align: center; margin-top: .5rem; }
 .bq-story-result.win { color: #3ddc84; }
 .bq-story-result.lose { color: #ff4d5e; }
-@media (max-width: 900px) { .bq-main.bq-with-story { flex-direction: column; } .bq-story { width: 100%; position: static; } }
+@media (max-width: 900px) { .bq-main.bq-with-story { flex-direction: column; } .bq-story { width: 100%; position: static; } .bq-story-media, .bq-story-empty { max-height: 38vh; min-height: 0; } }
 
 /* story editor */
-.bq-story-editor { display: grid; grid-template-columns: minmax(320px, 1fr) minmax(320px, 1fr); gap: 1rem; }
+.bq-story-editor { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 1rem; }
 .bq-level { border: 1px solid rgba(255,255,255,.12); border-radius: .4rem; padding: .35rem .5rem; margin-bottom: .35rem; cursor: pointer; }
 .bq-level.up { border-left: 4px solid #e83e8c; }
 .bq-level.down { border-left: 4px solid #17a2b8; }
@@ -158,3 +166,70 @@
 
 /* effects canvas */
 .bq-fx { position: fixed; inset: 0; pointer-events: none; z-index: 2000; }
+
+/* ------------------------------------------------------------ wide screens (16:9, 21:9)
+   Pictures on the left; answers, result, Next and the revealed picture on the right.
+   Measured on the game area, so it also works next to the strip-round story. */
+@container (min-width: 1000px) {
+  .bq-split { display: grid; grid-template-columns: minmax(0, 1.4fr) minmax(20rem, 1fr); align-items: start; gap: 1.5rem; }
+  .bq-side { position: sticky; top: 4rem; align-items: stretch; }
+  .bq-side-hint { display: block; text-align: center; }
+  .bq-side .bq-choices { flex-direction: column; flex-wrap: nowrap; align-items: stretch; max-width: none; }
+  .bq-side .bq-choice { justify-content: flex-start; min-width: 0; }
+  .bq-side .bq-hints { justify-content: center; }
+  .bq-side .bq-textwrap { max-width: none; }
+  .bq-side .bq-feedback { align-items: center; }
+  .bq-side .bq-reveal { width: 100%; }
+  .bq-side .bq-reveal a { flex: 1 1 0; min-width: 0; text-align: center; }
+  /* room left under message, performer and Next (about 29rem incl. navbar and top bar) */
+  .bq-side .bq-reveal-img { max-height: calc(100vh - 29rem); min-height: 12rem; object-fit: contain; }
+  .bq-side .bq-clip { max-height: 40vh; }
+  .bq-img-main { height: min(76vh, calc(var(--nh, 400px) * 3)); }
+  .bq-vis .bq-grid { max-width: none; }
+  .bq-vis .bq-cell .bq-img { max-height: 36vh; }
+  .bq-bigmsg.show { font-size: clamp(2.2rem, 4.5cqi, 4.5rem); }
+}
+/* very wide game area (21:9): bigger pictures, a bit more room for the result */
+@container (min-width: 1800px) {
+  .bq-split { grid-template-columns: minmax(0, 1.25fr) minmax(24rem, 1fr); }
+  .bq-vis .bq-cell .bq-img { max-height: 40vh; }
+}
+/* ------------------------------------------------------------ phones (9:16) */
+@container (max-width: 600px) {
+  .bq-choices { display: grid; grid-template-columns: 1fr 1fr; width: 100%; }
+  .bq-choice { min-width: 0; font-size: .95rem; padding: .45rem .5rem; }
+  .bq-perf-img { width: 2rem; height: 2.6rem; }
+  .bq-img-main { height: auto; width: min(100%, calc(var(--nw, 300px) * 3)); max-height: 52vh; }
+  .bq-grid { grid-template-columns: 1fr 1fr; gap: .4rem; }
+  .bq-cell .bq-img { max-height: 30vh; }
+  .bq-bigmsg.show { font-size: 2.6rem; }
+  .bq-answer-name { font-size: 1.25rem; }
+  .bq-perf-img.lg { width: 4rem; height: 5.4rem; }
+  .bq-next { position: sticky; bottom: .5rem; z-index: 10; width: 100%; box-shadow: 0 .3rem 1rem rgba(0,0,0,.6); }
+  .bq-reveal-img { max-height: 60vh; }
+}
+@media (max-width: 600px) {
+  .bq-page { padding-left: .5rem; padding-right: .5rem; }
+  .bq-top { font-size: .95rem; gap: .5rem; padding: .4rem .5rem; }
+  .bq-stat b { font-size: 1.15rem; }
+  .bq-title { display: none; }
+  .bq-label { min-width: 0; }
+  .bq-tabs { flex-wrap: nowrap; overflow-x: auto; }
+}
+/* the game area must keep its width when the story sits above it (container-type would let it collapse) */
+.bq-main.bq-with-story > .bq-stage { align-self: stretch; }
+/* dark box only while loading; afterwards letterboxing stays invisible */
+.bq-img-main.loaded { background: transparent; }
+@container (max-width: 600px) {
+  .bq-imgwrap { width: 100%; display: flex; justify-content: center; }
+}
+@media (max-width: 600px) {
+  /* Stash shows its navbar at the bottom on phones: keep the sticky Next above it */
+  .bq-next { bottom: calc(3.6rem + env(safe-area-inset-bottom, 0px)); }
+  .bq-tabs .nav-link, .bq-tabs a { white-space: nowrap; }
+}
+@media (max-width: 600px) {
+  /* pinned instead of sticky: always reachable, whatever is above it (story, pictures) */
+  .bq-next { position: fixed; left: .5rem; right: .5rem; width: auto; z-index: 1030; }
+  .bq-answered { padding-bottom: 4rem; }
+}

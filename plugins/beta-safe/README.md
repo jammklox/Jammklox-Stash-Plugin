@@ -86,7 +86,7 @@ The page has a **preview**: enter an image id and try the unsaved settings on it
 
 ## Body Quiz
 
-A game in the navbar (**Body Quiz**, route `/body-quiz`): body parts cut out of your pictures by NudeNet's boxes, and you name the performer. It works whether Beta Safe is on or off, but needs Stash opened on port 9998 like the rest of the plugin.
+A game in the navbar (**Body Quiz**, route `/body-quiz`; laid out for wide screens, 16:9 and 21:9, and for phones): body parts cut out of your pictures by NudeNet's boxes, and you name the performer. It works whether Beta Safe is on or off, but needs Stash opened on port 9998 like the rest of the plugin.
 
 - **Which pictures:** an image counts for a part only when it's clear whose part it is. Breasts, pussy, cock and male chest need exactly one tagged performer of that gender; feet, armpits, ass, anus and belly need exactly one tagged performer (or, as an option, one per gender). Pictures where NudeNet sees more faces than tagged performers are skipped. The *Play* page shows how many pictures and performers each preset can use.
 - **Modes:** Who's this? (choices or typed name, with or without autocomplete), Match-up, Find theirs, Training (Leitner flashcards for weak spots), Zoom-out, Odd one out, Same or not?, and the Strip round. Time attack and Sudden death can wrap the quiz modes.
@@ -95,7 +95,7 @@ A game in the navbar (**Body Quiz**, route `/body-quiz`): body parts cut out of 
 - **Answers are checked by the helper.** Picture URLs are one-time tokens, so the page never reveals who it is. ♥ on a picture adds the Stash tag `Quiz ♥`.
 - **Effects and stickers:** confetti, spray, balloons, fireworks and more when right; rain, cracked glass, shake and more when wrong. Small transparent pictures uploaded on *Stickers & effects* (or dropped into `/var/lib/beta-safe/stickers/{right,wrong,both}/`) fly across the screen.
 - **Strip round:** a story of one performer moves up a ladder of pictures and clips with every right answer (more nude) and down with every wrong one (more clothed). Reaching the top or bottom ends the game, with an optional win/lose finale clip. Stories can be built three ways:
-  - in the story editor (*Strip stories* tab): pick a performer, click their pictures and scenes into levels;
+  - in the story editor: *Body Quiz → Strip stories → **+ New story***. Name it and pick the performer; their pictures and scenes appear in a list. Click a level (0 is the start, +1, +2 … more explicit, −1 … more clothed), then click pictures or scenes to add them (a scene as its preview, a part with start/end seconds, or a marker). *+ level up / + level down* adds levels, *win finale* and *lose finale* take the end clips. **Save**, then **▶ Play** in the list. For other rules (choices, timer, steps per answer) make a preset with mode *Strip round* on the *Presets* tab and pick the story there;
   - from folders: `…/stories/<story name>/<level>/` with levels `+1`, `+2`, …, `0`, `-1`, …, `win`, `lose`; scan them in Stash, then *Import folder stories*;
   - generated: *Generate* sorts a performer's pictures by how explicit NudeNet finds them.
 
