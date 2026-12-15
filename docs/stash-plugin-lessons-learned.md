@@ -64,22 +64,22 @@ Notes from building the plugins in this repo against **Stash v0.32**. Where a no
   - Always validate a download: check the size, and that it doesn't start with `<`.
   - The 320n model is bundled in the PyPI wheel `nudenet==3.4.2`. Fetch it with `pip download --no-deps` and unzip.
 
-## Debian and server specifics
+## Linux server specifics
 
 - **Debian/Ubuntu ship Python without `ensurepip`.** `python3 -m venv` needs the `python3-venv` package, so a one-time root step is unavoidable. Do everything else as the Stash user.
 - **systemd:** `PartOf=stash.service` plus `WantedBy=stash.service` (and `After=`) makes a helper start and stop with Stash. `Restart=always` brings it back after it exits itself, which is how the self-restart after a plugin update works (verified).
 - **Keep a helper's venv owned by the service user**, so it can `pip install` changed requirements itself. Beta Safe's `run.sh` compares a sha of `requirements.txt` for this.
 - **Keep data outside the plugin folder**, because plugin updates replace that folder. Use `/var/lib/<name>` or `<config dir>/plugin_data/<id>`.
 
-## Testing (works well, no server access needed)
+## Testing (with a throwaway Stash, your real one stays untouched)
 
-- **Stash in WSL:**
-  - Download the `stash-linux` binary for the server's version and write a minimal `config.yml`: `stash: [{path}]`, `database`, `generated`, `cache`, `blobs_path`, `plugins_path`, `host`, `port`. Pre-create `generated/{vtt,screenshots,tmp}`, or sprite and preview generation fails.
-  - WSL Ubuntu has systemd. Run Stash as a `stash.service` there to test units for real.
+- **A test Stash** on any Linux machine, VM or WSL on Windows:
+  - Download the `stash-linux` binary of the same version your real Stash runs and write a minimal `config.yml`: `stash: [{path}]`, `database`, `generated`, `cache`, `blobs_path`, `plugins_path`, `host`, `port`. Pre-create `generated/{vtt,screenshots,tmp}`, or sprite and preview generation fails.
+  - If the test machine has systemd (WSL Ubuntu does too), run Stash as a `stash.service` there to test units for real.
   - Symlink the repo plugin folder into `plugins_path` for live edits.
-  - Install `ffmpeg` and `sqlite3` with apt.
-- **The WSL VM shuts down when idle.** Keep it alive with a background `wsl.exe -d Ubuntu -- sleep 14400`.
-- **Git Bash quirks:**
+  - Install `ffmpeg` and `sqlite3` with your package manager (e.g. `apt`).
+- **WSL only: the VM shuts down when idle.** Keep it alive with a background `wsl.exe -d Ubuntu -- sleep 14400`.
+- **Git Bash quirks (Windows):**
   - It rewrites `/var/...` arguments into Windows paths. Prefix with `MSYS_NO_PATHCONV=1`, or put the commands into a script file.
   - Strip `\r` from scripts written on Windows (`tr -d '\r'`).
 - **GraphQL test helpers:**
@@ -88,12 +88,12 @@ Notes from building the plugins in this repo against **Stash v0.32**. Where a no
   - `generateAPIKey(input:{})`
   - `installPackages(type: Plugin, packages:[{id, sourceURL}])` installs from a locally served `index.yml`. Serve it with `python3 -m http.server`.
 - **UI tests:**
-  - Run headless Edge with `--remote-debugging-port` and drive it over CDP with `websocket-client` from a scratchpad venv.
-  - Without Python or Node on Windows, a small PowerShell script with `System.Net.WebSockets.ClientWebSocket` works as the CDP driver (steps as JSON: go, js, shot). Windows PowerShell 5.1 reads such JSON files as ANSI, so keep them ASCII (`←` instead of `←`).
+  - Run headless Edge with `--remote-debugging-port` and drive it over CDP with `websocket-client` from a Python venv.
+  - On Windows without Python or Node, a small PowerShell script with `System.Net.WebSockets.ClientWebSocket` works as the CDP driver (steps as JSON: go, js, shot). Windows PowerShell 5.1 reads such JSON files as ANSI, so keep them ASCII (`←` instead of `←`).
   - Playwright's Chromium in WSL needs `libatomic1` (sudo). Windows Edge over CDP avoids that.
   - Set the cookies with `Network.setCookie`, collect `Runtime.exceptionThrown`, and take screenshots.
   - Kill Edge with `taskkill /T` (plain `terminate()` leaves child processes behind).
-  - JS syntax check without Node: `esprima` (pip) in the WSL venv parses the UI files.
+  - JS syntax check without Node: `esprima` (pip) in a Python venv parses the UI files.
 - **aiohttp:** `web.Application(client_max_size=0)` (unlimited, for a proxy) is taken literally by `BodyPartReader.read()` in newer versions ("Maximum request body size 0 exceeded"). Read uploads with `read_chunk()` and enforce your own limit.
 - **Test images:** the public-domain astronaut photo from scikit-image (`v0.22.0/skimage/data/astronaut.png`) has a clear face. Use a "blur FACE_FEMALE" preset to check censoring without explicit material.
 - **Clean up afterwards:** units, `/var/lib/<name>`, the test folder.
@@ -105,4 +105,3 @@ Notes from building the plugins in this repo against **Stash v0.32**. Where a no
   - `build_site.sh` zips every `plugins/*/` folder and writes `index.yml`, following `stashapp/plugins-repo-template`.
   - The GitHub Action deploys it to Pages on every push to `main` that touches `plugins/**`.
 - **The index version is `<yml version>-<last commit hash of that folder>`.** Bump `version:` in the yml for every user-visible change.
-- **Commits** use `jammklox <364744403+jammklox@users.noreply.github.com>`. Push only after the user agrees.

@@ -1,8 +1,8 @@
-# Stash plugins
+# Jammklox Stash Plugin
 
 Plugins for [Stash](https://stashapp.cc/). One plugin source holds all of them:
 
-Stash → **Settings → Plugins → Available Plugins → Add Source**, URL `https://jammklox.github.io/Stash-Plugin-Importer/main/index.yml`
+Stash → **Settings → Plugins → Available Plugins → Add Source**, URL `https://jammklox.github.io/Jammklox-Stash-Plugin/main/index.yml`
 
 | Plugin | What it does |
 |---|---|
@@ -18,11 +18,11 @@ Tested with Stash v0.32.0. Needs only Python 3 (standard library, no `pip instal
 ### Installation
 
 1. Stash → **Settings → Plugins → Available Plugins → Add Source**
-   - Name: `Erome & NudoStar`
-   - Source URL: `https://jammklox.github.io/Stash-Plugin-Importer/main/index.yml`
+   - Name: `Jammklox Stash Plugin` (any name works)
+   - Source URL: `https://jammklox.github.io/Jammklox-Stash-Plugin/main/index.yml`
 2. Reload, install **Erome & NudoStar Importer**.
 3. Settings → Plugins → *Erome & NudoStar Importer*:
-   - **Download folder (images)** – absolute path inside a Stash library that scans images, e.g. `/mnt/medien/Bilder/Importer`
+   - **Download folder (images)** – absolute path inside a Stash library that scans images, e.g. `/data/stash/images/importer`
    - **Download folder (videos)** – absolute path inside a library that scans videos (empty = image folder)
 4. Open **Erome / NudoStar** in the top navigation (or go to `/erome-nudostar`).
 
