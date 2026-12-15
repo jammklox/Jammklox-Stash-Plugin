@@ -1,6 +1,7 @@
 """Beta Safe censor effects 'zoom' (bulge) and 'sticker'. No Stash needed.
 
-Run in WSL:  ~/bq-venv/bin/python -m pytest tests -q
+Run from the repo root, in a venv with pytest and the helper requirements:
+    python -m pytest tests -q
 """
 
 import os

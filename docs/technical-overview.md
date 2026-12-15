@@ -223,5 +223,3 @@ Running the helper by hand: `BETA_SAFE_DATA=/var/lib/beta-safe BETA_SAFE_STASH_C
 - tiled or full-resolution re-detect, and running 640m on the first full-size open (GitHub issue: tiled re-detect of small boxes for game candidates)
 - tag- or performer-based rule overrides
 - Body Quiz: "Quiz this performer" and mastery badge on the performer page, "Quiz with this filter" for saved filters (GitHub issue)
-
-The original specs are in `C:\Users\bruec\Homelabbing\stash\Beta Safe Plugin\`, which is not in this repo.

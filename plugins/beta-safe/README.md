@@ -29,11 +29,12 @@ Because every picture URL goes through the helper, all of Stash's pages are cove
 
 ## Installation
 
-1. Install the plugin: Stash → *Settings → Plugins → Available Plugins* → source `https://jammklox.github.io/Stash-Plugin-Importer/main/index.yml` → **Beta Safe**.
+1. Install the plugin: Stash → *Settings → Plugins → Available Plugins* → source `https://jammklox.github.io/Jammklox-Stash-Plugin/main/index.yml` → **Beta Safe**.
 2. Install the helper **once** on the Stash server:
    ```
    sudo bash ~/.stash/plugins/beta-safe/setup.sh
    ```
+   `~/.stash` is Stash's default config folder (of the user Stash runs as). If yours is somewhere else, use `<your Stash config folder>/plugins/beta-safe/setup.sh`.
    The setup script does the following:
    - installs `python3-venv` if it is missing
    - creates `/var/lib/beta-safe`, which holds the venv, the model, the database and the cache
@@ -81,7 +82,7 @@ The page has a **preview**: enter an image id and try the unsaved settings on it
 
   *Batch size* is a plugin setting (0 = everything). **Stopping the task in Stash stops the batch**: the helper cancels a batch when its task hasn't checked in for 15 s. The status card on the Beta Safe page shows the backlog and the current rate (items per second).
 - Detection runs with the lowest CPU priority on 2 worker processes (adjustable). A pause window (e.g. 18:00–23:00) keeps the background detection of new media quiet in the evening. Batches you start from the Tasks page run in the pause window too.
-- **640m** is the default model. It is about 10× slower than 320n, roughly 0.3–0.5 s per picture and worker on an i5-4590, but finds small parts (feet, armpits) far more reliably, which Body Quiz needs. GitHub only serves it to logged-in users, so download `640m.onnx` from the [NudeNet releases](https://github.com/notAI-tech/NudeNet/releases) yourself and copy it to `/var/lib/beta-safe/models/`. Until it is there the helper falls back to **320n** (shown as a model warning on the status card). Measure first: *Detect next batch* with e.g. 500 and read the rate.
+- **640m** is the default model. It is about 10× slower than 320n, roughly 0.3–0.5 s per picture and worker on an older 4-core desktop CPU, but finds small parts (feet, armpits) far more reliably, which Body Quiz needs. GitHub only serves it to logged-in users, so download `640m.onnx` from the [NudeNet releases](https://github.com/notAI-tech/NudeNet/releases) yourself and copy it to `/var/lib/beta-safe/models/`. Until it is there the helper falls back to **320n** (shown as a model warning on the status card). Measure first: *Detect next batch* with e.g. 500 and read the rate.
 - 320n (fast) is still available on the Beta Safe page. Measured on an i5-8365U: 30 ms per picture and worker, plus 8 ms to render a censored thumbnail.
 
 ## Body Quiz
