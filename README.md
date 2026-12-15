@@ -15,6 +15,8 @@ Browse **erome.com** albums and **nudostar.tv** models inside [Stash](https://st
 
 Tested with Stash v0.32.0. Needs only Python 3 (standard library, no `pip install`).
 
+The plugin speaks English, or German if Stash's language (*Settings → Interface → Language*) is German.
+
 ### Installation
 
 1. Stash → **Settings → Plugins → Available Plugins → Add Source**
@@ -92,6 +94,7 @@ plugins/erome-nudostar-importer/
   migrate.py       accounts DB / bookmarks import
   store.py         SQLite store
   stash_api.py     GraphQL client
+  i18n.py          English / German messages (tr)
   sites/           erome.py, nudostar.py, base.py (HTTP)
   ui/              importer.js, importer.css
 ```

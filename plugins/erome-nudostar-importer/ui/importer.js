@@ -53,6 +53,21 @@
   }
   function plural(n, one, many) { return n + " " + (n === 1 ? one : many); }
 
+  // ------------------------------------------------------------- language
+  // German when Stash's interface language is German (Settings → Interface → Language),
+  // English otherwise. Every visible text is written as T("English", "Deutsch").
+  var LANG = "en";
+  try { LANG = localStorage.getItem("ennu-lang") === "de" ? "de" : "en"; } catch (e) { /* storage disabled */ }
+  function T(en, de) { return LANG === "de" ? de : en; }
+  function loadLanguage() {
+    return gql("query ENNULang { configuration { interface { language } } }").then(function (d) {
+      var code = (((d || {}).configuration || {}).interface || {}).language || "";
+      var next = /^de/i.test(code) ? "de" : "en";
+      try { localStorage.setItem("ennu-lang", next); } catch (e) { /* storage disabled */ }
+      if (next !== LANG) { LANG = next; render(); }
+    }).catch(function () { /* keep the last known language */ });
+  }
+
   async function gql(query, variables) {
     var res = await fetch("/graphql", {
       method: "POST", credentials: "same-origin",
@@ -118,8 +133,10 @@
   function kindIcon(i) { return i.kind === "video" ? "🎬" : "🖼"; }
 
   // ------------------------------------------------------------- render
-  var TABS = [["browse", "Durchsuchen & Importieren", "⌕"], ["queue", "Warteschlange", "⇣"],
-              ["watch", "Meine Liste", "★"], ["migrate", "Migration & Einstellungen", "⚙"]];
+  function TABS() {
+    return [["browse", T("Browse & import", "Durchsuchen & Importieren"), "⌕"], ["queue", T("Queue", "Warteschlange"), "⇣"],
+            ["watch", T("My list", "Meine Liste"), "★"], ["migrate", T("Migration & settings", "Migration & Einstellungen"), "⚙"]];
+  }
 
   function render() {
     if (!root) return;
@@ -128,16 +145,16 @@
     root.appendChild(renderHero());
     if (S.env && S.env.problems && S.env.problems.length) {
       root.appendChild(h("div", { class: "ennu-alert ennu-alert-warn" },
-        h("b", { text: "Einrichtung nötig: " }), S.env.problems.join(" "),
-        " (Einstellungen → Plugins → Erome & NudoStar Importer)"));
+        h("b", { text: T("Setup needed: ", "Einrichtung nötig: ") }), S.env.problems.join(" "),
+        T(" (Settings → Plugins → Erome & NudoStar Importer)", " (Einstellungen → Plugins → Erome & NudoStar Importer)")));
     }
     if (S.message) {
       root.appendChild(h("div", { class: "ennu-alert ennu-alert-" + S.message.kind },
         h("span", { text: S.message.text }),
-        h("button", { class: "ennu-alert-close", title: "Schließen", onclick: function () { setMessage(null); } }, "×")));
+        h("button", { class: "ennu-alert-close", title: T("Close", "Schließen"), onclick: function () { setMessage(null); } }, "×")));
     }
     if (S.busy) {
-      root.appendChild(h("div", { class: "ennu-busy" }, h("span", { class: "ennu-spinner" }), "Lädt …"));
+      root.appendChild(h("div", { class: "ennu-busy" }, h("span", { class: "ennu-spinner" }), T("Loading …", "Lädt …")));
     }
     var body = h("div", { class: "ennu-body ennu-view-enter" });
     root.appendChild(body);
@@ -157,12 +174,13 @@
           h("div", { class: "ennu-eyebrow", text: "Stash Importer" + (S.env ? " · v" + S.env.version : "") }),
           h("h2", { text: "Erome & NudoStar" }),
           h("div", { class: "ennu-hero-subtitle",
-            text: "Alben und Models durchsuchen, Bilder groß ansehen, auswählen, Performer und Tags pro Datei zuordnen und in voller Qualität importieren." })),
+            text: T("Browse albums and models, view pictures in full size, select them, assign performers and tags per file and import in full quality.",
+              "Alben und Models durchsuchen, Bilder groß ansehen, auswählen, Performer und Tags pro Datei zuordnen und in voller Qualität importieren.") })),
         h("div", { class: "ennu-hero-side" },
           active ? h("button", { class: "ennu-hero-badge ennu-hero-badge-live",
-            onclick: function () { switchTab("queue"); } }, h("span", { class: "ennu-live-dot" }), plural(active, "Import läuft", "Importe laufen")) : null,
-          S.env ? h("span", { class: "ennu-hero-badge", text: S.env.history + " Dateien importiert" }) : null)),
-      h("nav", { class: "ennu-tabs" }, TABS.map(function (t) {
+            onclick: function () { switchTab("queue"); } }, h("span", { class: "ennu-live-dot" }), plural(active, T("import running", "Import läuft"), T("imports running", "Importe laufen"))) : null,
+          S.env ? h("span", { class: "ennu-hero-badge", text: S.env.history + T(" files imported", " Dateien importiert") }) : null)),
+      h("nav", { class: "ennu-tabs" }, TABS().map(function (t) {
         return h("button", { class: "ennu-tab" + (S.tab === t[0] ? " is-active" : ""),
           onclick: function () { switchTab(t[0]); } },
           h("span", { class: "ennu-tab-icon", text: t[2] }), t[1]);
@@ -207,17 +225,18 @@
   function renderSearch(body) {
     var input = h("input", {
       class: "ennu-search-input", type: "text", value: S.input,
-      placeholder: "erome-Album, -User oder -Suche (URL), NudoStar-Model-URL oder einfach ein Model-Name",
+      placeholder: T("erome album, user or search (URL), NudoStar model URL or just a model name",
+        "erome-Album, -User oder -Suche (URL), NudoStar-Model-URL oder einfach ein Model-Name"),
       onkeydown: function (e) { if (e.key === "Enter") openInput(input.value.trim()); }
     });
     body.appendChild(h("div", { class: "ennu-search" },
       h("div", { class: "ennu-search-shell" },
         h("span", { class: "ennu-search-icon", text: "⌕" }), input,
-        h("button", { class: "btn btn-primary", disabled: S.busy, onclick: function () { openInput(input.value.trim()); } }, "Öffnen")),
+        h("button", { class: "btn btn-primary", disabled: S.busy, onclick: function () { openInput(input.value.trim()); } }, T("Open", "Öffnen"))),
       h("div", { class: "ennu-search-chips" },
         h("button", { class: "ennu-chip ennu-chip-button", onclick: function () { openInput("https://www.erome.com/explore"); } }, "erome Explore"),
-        h("button", { class: "ennu-chip ennu-chip-button", onclick: function () { openInput("https://www.erome.com/explore/new"); } }, "erome Neu"),
-        h("button", { class: "ennu-chip ennu-chip-button", onclick: function () { switchTab("watch"); } }, "★ Meine Liste"))));
+        h("button", { class: "ennu-chip ennu-chip-button", onclick: function () { openInput("https://www.erome.com/explore/new"); } }, T("erome new", "erome Neu")),
+        h("button", { class: "ennu-chip ennu-chip-button", onclick: function () { switchTab("watch"); } }, T("★ My list", "★ Meine Liste")))));
   }
 
   function renderBrowse(body) {
@@ -225,12 +244,13 @@
     renderSearch(body);
     var p = S.preview;
     if (!p) {
-      var ex = [["Album", "https://www.erome.com/a/ALBUMID", "ein Album mit Bildern und Videos"],
-                ["User", "https://www.erome.com/USERNAME", "alle Alben eines Users"],
-                ["Suche", "https://www.erome.com/search?q=tag", "erome-Suche nach Stichwort"],
-                ["NudoStar", "https://nudostar.tv/models/SLUG/", "oder einfach den Model-Namen eingeben"]];
-      body.appendChild(emptyState("⌕", "Was möchtest du importieren?",
-        "Link oder Name oben eingeben. Danach Bilder ansehen und auswählen; heruntergeladen wird erst nach der Metadaten-Prüfung.",
+      var ex = [["Album", "https://www.erome.com/a/ALBUMID", T("an album with images and videos", "ein Album mit Bildern und Videos")],
+                ["User", "https://www.erome.com/USERNAME", T("all albums of a user", "alle Alben eines Users")],
+                [T("Search", "Suche"), "https://www.erome.com/search?q=tag", T("erome search by keyword", "erome-Suche nach Stichwort")],
+                ["NudoStar", "https://nudostar.tv/models/SLUG/", T("or just type the model name", "oder einfach den Model-Namen eingeben")]];
+      body.appendChild(emptyState("⌕", T("What do you want to import?", "Was möchtest du importieren?"),
+        T("Enter a link or name above. Then view and select pictures; nothing is downloaded until you have reviewed the metadata.",
+          "Link oder Name oben eingeben. Danach Bilder ansehen und auswählen; heruntergeladen wird erst nach der Metadaten-Prüfung."),
         h("div", { class: "ennu-example-grid" }, ex.map(function (e) {
           return h("div", { class: "ennu-example" },
             h("div", { class: "ennu-eyebrow", text: e[0] }),
@@ -265,7 +285,8 @@
       S.selected = {}; S.gridPage = 0; S.review = null; S.exclude = {}; S.filter = "all"; S.drawer = false;
       S.preview.items.forEach(function (i) { if (!i.imported) S.selected[i.key] = true; });
       if (S.preview.failed && S.preview.failed.length) {
-        S.message = { kind: "warn", text: plural(S.preview.failed.length, "Album konnte", "Alben konnten") + " nicht geladen werden: " +
+        S.message = { kind: "warn", text: T(plural(S.preview.failed.length, "album", "albums") + " could not be loaded: ",
+          plural(S.preview.failed.length, "Album konnte", "Alben konnten") + " nicht geladen werden: ") +
           S.preview.failed.map(function (f) { return f.id; }).join(", ") };
       }
       window.scrollTo(0, 0);
@@ -274,28 +295,29 @@
 
   function renderListing(body, l) {
     var notImported = l.albums.filter(function (a) { return !a.imported; });
-    var kind = l.type === "user" ? "erome User" : l.type === "search" ? "erome Suche" : "erome Explore";
+    var kind = l.type === "user" ? "erome User" : l.type === "search" ? T("erome search", "erome Suche") : "erome Explore";
     body.appendChild(h("div", { class: "ennu-scene-header" },
       h("div", null,
         h("div", { class: "ennu-eyebrow", text: kind }),
         h("h2", { text: l.label }),
         h("div", { class: "ennu-facts" },
-          h("span", { class: "ennu-chip", text: "Seite " + l.page }),
-          h("span", { class: "ennu-chip", text: plural(l.albums.length, "Album", "Alben") }),
-          h("span", { class: "ennu-chip ennu-chip-accent", text: notImported.length + " noch nicht importiert" }))),
+          h("span", { class: "ennu-chip", text: T("Page ", "Seite ") + l.page }),
+          h("span", { class: "ennu-chip", text: plural(l.albums.length, T("album", "Album"), T("albums", "Alben")) }),
+          h("span", { class: "ennu-chip ennu-chip-accent", text: notImported.length + T(" not imported yet", " noch nicht importiert") }))),
       h("div", { class: "ennu-scene-actions" },
         l.type === "user" ? (l.watch
-          ? h("span", { class: "ennu-badge ennu-ok", text: "★ in meiner Liste" })
+          ? h("span", { class: "ennu-badge ennu-ok", text: T("★ in my list", "★ in meiner Liste") })
           : h("button", { class: "btn btn-secondary", onclick: function () {
               guarded(async function () {
                 await op({ mode: "watch_add", site: "erome", key: l.label, onlyNew: false });
                 S.preview.listing.watch = { key: l.label };
-                S.message = { kind: "ok", text: "User " + l.label + " in meine Liste aufgenommen." };
+                S.message = { kind: "ok", text: T("User " + l.label + " added to my list.", "User " + l.label + " in meine Liste aufgenommen.") };
               });
-            } }, "★ In meine Liste")) : null)));
+            } }, T("★ Add to my list", "★ In meine Liste"))) : null)));
     if (!l.albums.length) {
       body.appendChild(pager(l.page, l.has_more, function (n) { openInput(S.input, n, true); }));
-      body.appendChild(emptyState("∅", "Keine Alben gefunden", "Die Seite ist leer oder hat ihr Layout geändert."));
+      body.appendChild(emptyState("∅", T("No albums found", "Keine Alben gefunden"),
+        T("The page is empty or has changed its layout.", "Die Seite ist leer oder hat ihr Layout geändert.")));
       return;
     }
     function selectWhere(fn) {
@@ -305,28 +327,29 @@
     body.appendChild(h("div", { class: "ennu-toolbar ennu-sticky" },
       h("div", { class: "ennu-selection-count" },
         h("span", { class: "ennu-selection-dot" }),
-        h("span", { "data-album-count": "1", text: String(albumSelCount()) }), " Alben ausgewählt",
-        h("small", { class: "ennu-muted", text: " (auch über mehrere Seiten)" })),
+        h("span", { "data-album-count": "1", text: String(albumSelCount()) }), T(" albums selected", " Alben ausgewählt"),
+        h("small", { class: "ennu-muted", text: T(" (also across pages)", " (auch über mehrere Seiten)") })),
       h("div", { class: "ennu-toolbar-group" },
-        h("span", { class: "ennu-toolbar-label", text: "Diese Seite:" }),
-        h("button", { class: "btn btn-sm btn-secondary", onclick: function () { selectWhere(function () { return true; }); } }, "Alle"),
-        h("button", { class: "btn btn-sm btn-secondary", onclick: function () { selectWhere(function (a) { return !a.imported; }); } }, "Nur nicht importierte"),
-        h("button", { class: "btn btn-sm btn-secondary", onclick: function () { selectWhere(function () { return false; }); } }, "Keine"),
-        h("button", { class: "btn btn-sm btn-secondary", title: "Auswahl auf allen Seiten leeren", disabled: !albumSelCount(),
-          onclick: function () { S.albumSel = {}; S.albumOrder = []; render(); } }, "Auswahl leeren")),
+        h("span", { class: "ennu-toolbar-label", text: T("This page:", "Diese Seite:") }),
+        h("button", { class: "btn btn-sm btn-secondary", onclick: function () { selectWhere(function () { return true; }); } }, T("All", "Alle")),
+        h("button", { class: "btn btn-sm btn-secondary", onclick: function () { selectWhere(function (a) { return !a.imported; }); } }, T("Only not imported", "Nur nicht importierte")),
+        h("button", { class: "btn btn-sm btn-secondary", onclick: function () { selectWhere(function () { return false; }); } }, T("None", "Keine")),
+        h("button", { class: "btn btn-sm btn-secondary", title: T("Clear the selection on all pages", "Auswahl auf allen Seiten leeren"), disabled: !albumSelCount(),
+          onclick: function () { S.albumSel = {}; S.albumOrder = []; render(); } }, T("Clear selection", "Auswahl leeren"))),
       h("div", { class: "ennu-toolbar-actions" },
         h("button", { class: "btn btn-primary", "data-multi-btn": "1", disabled: !albumSelCount() || S.busy, onclick: openMulti },
-          "Weiter: Dateien auswählen ›"))));
+          T("Next: select files ›", "Weiter: Dateien auswählen ›")))));
     body.appendChild(h("div", { class: "ennu-filters" },
-      h("span", { class: "ennu-filter-hint ennu-filter-hint-left", text: "✓ oben rechts = für Mehrfachauswahl markieren · Klick auf das Bild = nur dieses Album öffnen" })));
+      h("span", { class: "ennu-filter-hint ennu-filter-hint-left", text: T("✓ top right = mark for multi-select · click the picture = open only this album",
+        "✓ oben rechts = für Mehrfachauswahl markieren · Klick auf das Bild = nur dieses Album öffnen") })));
     body.appendChild(pager(l.page, l.has_more, function (n) { openInput(S.input, n, true); }));
     body.appendChild(h("div", { class: "ennu-grid ennu-album-grid" }, l.albums.map(function (a) {
       return h("div", { class: "ennu-card" + (a.imported ? " is-imported" : "") + (S.albumSel[a.id] ? " is-selected" : ""),
         dataset: { album: a.id }, onclick: function () { openInput(a.url, 1, true); } },
         h("div", { class: "ennu-image-wrap" },
-          a.thumb ? h("img", { src: a.thumb, loading: "lazy", referrerpolicy: "no-referrer", alt: "" }) : h("div", { class: "ennu-no-image", text: "kein Vorschaubild" }),
-          a.imported ? h("span", { class: "ennu-status-badge ennu-ok", text: "✓ importiert" }) : null,
-          h("button", { class: "ennu-check ennu-card-check", title: "für Mehrfachauswahl markieren",
+          a.thumb ? h("img", { src: a.thumb, loading: "lazy", referrerpolicy: "no-referrer", alt: "" }) : h("div", { class: "ennu-no-image", text: T("no preview", "kein Vorschaubild") }),
+          a.imported ? h("span", { class: "ennu-status-badge ennu-ok", text: T("✓ imported", "✓ importiert") }) : null,
+          h("button", { class: "ennu-check ennu-card-check", title: T("mark for multi-select", "für Mehrfachauswahl markieren"),
             onclick: function (ev) { ev.stopPropagation(); toggleAlbum(a); refreshAlbumSelection(); } }, "✓"),
           h("span", { class: "ennu-card-counts" },
             a.images ? h("span", { text: "🖼 " + a.images }) : null,
@@ -340,12 +363,15 @@
 
   function pager(page, hasMore, go) {
     return h("div", { class: "ennu-pagination" },
-      h("button", { class: "btn btn-secondary", disabled: page <= 1 || S.busy, onclick: function () { go(page - 1); } }, "‹ Zurück"),
-      h("div", { class: "ennu-page-status", text: "Seite " + page }),
-      h("button", { class: "btn btn-secondary", disabled: !hasMore || S.busy, onclick: function () { go(page + 1); } }, "Weiter ›"));
+      h("button", { class: "btn btn-secondary", disabled: page <= 1 || S.busy, onclick: function () { go(page - 1); } }, T("‹ Back", "‹ Zurück")),
+      h("div", { class: "ennu-page-status", text: T("Page ", "Seite ") + page }),
+      h("button", { class: "btn btn-secondary", disabled: !hasMore || S.busy, onclick: function () { go(page + 1); } }, T("Next ›", "Weiter ›")));
   }
 
-  var FILTERS = [["all", "Alle"], ["new", "Neue"], ["image", "Bilder"], ["video", "Videos"], ["selected", "Ausgewählte"]];
+  function FILTERS() {
+    return [["all", T("All", "Alle")], ["new", T("New", "Neue")], ["image", T("Images", "Bilder")], ["video", "Videos"],
+            ["selected", T("Selected", "Ausgewählte")]];
+  }
 
   function filteredItems(items) {
     return items.filter(function (i) {
@@ -365,25 +391,25 @@
       head = h("div", { class: "ennu-scene-header" },
         h("div", null,
           h("div", { class: "ennu-eyebrow", text: "NudoStar Model" }),
-          h("h2", null, m.name, " ", h("a", { class: "ennu-ext", href: m.page_url, target: "_blank", rel: "noreferrer", title: "auf NudoStar öffnen", text: "↗" })),
+          h("h2", null, m.name, " ", h("a", { class: "ennu-ext", href: m.page_url, target: "_blank", rel: "noreferrer", title: T("open on NudoStar", "auf NudoStar öffnen"), text: "↗" })),
           h("div", { class: "ennu-facts" },
-            h("span", { class: "ennu-chip", text: m.count + " Bilder" }),
-            h("span", { class: "ennu-chip ennu-chip-accent", text: (m.count - p.imported) + " neu" }),
-            h("span", { class: "ennu-chip", text: p.imported + " bereits importiert" }),
-            m.aliases.length ? h("span", { class: "ennu-chip", text: "Aliase: " + m.aliases.join(", ") }) : null)),
+            h("span", { class: "ennu-chip", text: m.count + T(" images", " Bilder") }),
+            h("span", { class: "ennu-chip ennu-chip-accent", text: (m.count - p.imported) + T(" new", " neu") }),
+            h("span", { class: "ennu-chip", text: p.imported + T(" already imported", " bereits importiert") }),
+            m.aliases.length ? h("span", { class: "ennu-chip", text: T("Aliases: ", "Aliase: ") + m.aliases.join(", ") }) : null)),
         h("div", { class: "ennu-scene-actions" },
-          p.watch ? h("span", { class: "ennu-badge ennu-ok", text: "★ in meiner Liste" }) : null));
+          p.watch ? h("span", { class: "ennu-badge ennu-ok", text: T("★ in my list", "★ in meiner Liste") }) : null));
     } else if (p.type === "multi") {
       var nImg = items.filter(function (i) { return i.kind === "image"; }).length;
       head = h("div", { class: "ennu-scene-header" },
         h("div", null,
-          h("div", { class: "ennu-eyebrow", text: "Mehrere erome-Alben" }),
-          h("h2", { text: plural(p.albums.length, "Album", "Alben") }),
+          h("div", { class: "ennu-eyebrow", text: T("Several erome albums", "Mehrere erome-Alben") }),
+          h("h2", { text: plural(p.albums.length, T("album", "Album"), T("albums", "Alben")) }),
           h("div", { class: "ennu-facts" },
-            h("span", { class: "ennu-chip", text: nImg + " Bilder" }),
-            h("span", { class: "ennu-chip", text: (items.length - nImg) + " Videos" }),
-            h("span", { class: "ennu-chip ennu-chip-accent", text: (items.length - p.imported) + " neu" }),
-            h("span", { class: "ennu-chip", text: p.imported + " bereits importiert" })),
+            h("span", { class: "ennu-chip", text: nImg + T(" images", " Bilder") }),
+            h("span", { class: "ennu-chip", text: (items.length - nImg) + T(" videos", " Videos") }),
+            h("span", { class: "ennu-chip ennu-chip-accent", text: (items.length - p.imported) + T(" new", " neu") }),
+            h("span", { class: "ennu-chip", text: p.imported + T(" already imported", " bereits importiert") })),
           h("div", { class: "ennu-chip-row" }, p.albums.map(function (x) {
             return h("a", { class: "ennu-chip ennu-chip-button", href: x.album.page_url, target: "_blank", rel: "noreferrer",
               title: x.album.title, text: x.album.title.slice(0, 40) + (x.album.title.length > 40 ? "…" : "") + (x.album.user ? " · @" + x.album.user : "") });
@@ -394,14 +420,14 @@
       head = h("div", { class: "ennu-scene-header" },
         h("div", null,
           h("div", { class: "ennu-eyebrow", text: "erome Album" }),
-          h("h2", null, a.title, " ", h("a", { class: "ennu-ext", href: a.page_url, target: "_blank", rel: "noreferrer", title: "auf erome öffnen", text: "↗" })),
+          h("h2", null, a.title, " ", h("a", { class: "ennu-ext", href: a.page_url, target: "_blank", rel: "noreferrer", title: T("open on erome", "auf erome öffnen"), text: "↗" })),
           h("div", { class: "ennu-facts" },
-            a.user ? h("button", { class: "ennu-chip ennu-chip-button ennu-chip-performer", title: "Alle Alben dieses Users",
+            a.user ? h("button", { class: "ennu-chip ennu-chip-button ennu-chip-performer", title: T("All albums of this user", "Alle Alben dieses Users"),
               onclick: function () { openInput("https://www.erome.com/" + a.user); } }, "@" + a.user) : null,
-            h("span", { class: "ennu-chip", text: a.images + " Bilder" }),
-            h("span", { class: "ennu-chip", text: a.videos + " Videos" }),
+            h("span", { class: "ennu-chip", text: a.images + T(" images", " Bilder") }),
+            h("span", { class: "ennu-chip", text: a.videos + T(" videos", " Videos") }),
             a.date ? h("span", { class: "ennu-chip", text: a.date }) : null,
-            h("span", { class: "ennu-chip", text: p.imported + " bereits importiert" })),
+            h("span", { class: "ennu-chip", text: p.imported + T(" already imported", " bereits importiert") })),
           a.tags.length ? h("div", { class: "ennu-chip-row" }, a.tags.map(function (t) {
             return h("span", { class: "ennu-chip ennu-chip-tag", text: "#" + t });
           })) : null),
@@ -409,8 +435,9 @@
     }
     body.appendChild(head);
     if (!items.length) {
-      body.appendChild(emptyState("∅", "Keine ladbaren Dateien",
-        "Die Seite ist leer, privat/nur mit Login sichtbar oder hat ihr Layout geändert."));
+      body.appendChild(emptyState("∅", T("No loadable files", "Keine ladbaren Dateien"),
+        T("The page is empty, private/visible only when logged in, or has changed its layout.",
+          "Die Seite ist leer, privat/nur mit Login sichtbar oder hat ihr Layout geändert.")));
       return;
     }
 
@@ -423,31 +450,31 @@
     body.appendChild(h("div", { class: "ennu-toolbar ennu-sticky" },
       h("div", { class: "ennu-selection-count" },
         h("span", { class: "ennu-selection-dot" }),
-        h("span", { "data-sel-count": "1", text: String(selCount()) }), " von " + items.length + " ausgewählt"),
+        h("span", { "data-sel-count": "1", text: String(selCount()) }), T(" of " + items.length + " selected", " von " + items.length + " ausgewählt")),
       h("div", { class: "ennu-toolbar-group" },
-        h("span", { class: "ennu-toolbar-label", text: "Auswählen:" }),
-        h("button", { class: "btn btn-sm btn-secondary", onclick: function () { selectWhere(function () { return true; }); } }, "Alle"),
-        h("button", { class: "btn btn-sm btn-secondary", onclick: function () { selectWhere(function (i) { return !i.imported; }); } }, "Nur neue"),
-        hasVideos ? h("button", { class: "btn btn-sm btn-secondary", onclick: function () { selectWhere(function (i) { return i.kind === "image" && !i.imported; }); } }, "Nur neue Bilder") : null,
-        hasVideos ? h("button", { class: "btn btn-sm btn-secondary", onclick: function () { selectWhere(function (i) { return i.kind === "video" && !i.imported; }); } }, "Nur neue Videos") : null,
-        h("button", { class: "btn btn-sm btn-secondary", onclick: function () { selectWhere(function () { return false; }); } }, "Keine")),
+        h("span", { class: "ennu-toolbar-label", text: T("Select:", "Auswählen:") }),
+        h("button", { class: "btn btn-sm btn-secondary", onclick: function () { selectWhere(function () { return true; }); } }, T("All", "Alle")),
+        h("button", { class: "btn btn-sm btn-secondary", onclick: function () { selectWhere(function (i) { return !i.imported; }); } }, T("Only new", "Nur neue")),
+        hasVideos ? h("button", { class: "btn btn-sm btn-secondary", onclick: function () { selectWhere(function (i) { return i.kind === "image" && !i.imported; }); } }, T("Only new images", "Nur neue Bilder")) : null,
+        hasVideos ? h("button", { class: "btn btn-sm btn-secondary", onclick: function () { selectWhere(function (i) { return i.kind === "video" && !i.imported; }); } }, T("Only new videos", "Nur neue Videos")) : null,
+        h("button", { class: "btn btn-sm btn-secondary", onclick: function () { selectWhere(function () { return false; }); } }, T("None", "Keine"))),
       h("div", { class: "ennu-toolbar-actions" },
         h("button", { class: "btn btn-secondary", onclick: function () { S.drawer = true; render(); } },
-          "Auswahl ansehen", h("span", { class: "ennu-button-count", "data-sel-count": "1", text: String(selCount()) })),
+          T("View selection", "Auswahl ansehen"), h("span", { class: "ennu-button-count", "data-sel-count": "1", text: String(selCount()) })),
         h("button", { class: "btn btn-primary", "data-review-btn": "1", disabled: !selCount() || S.busy, onclick: startReview },
-          "Weiter: Metadaten prüfen ›"))));
+          T("Next: review metadata ›", "Weiter: Metadaten prüfen ›")))));
 
-    body.appendChild(h("div", { class: "ennu-filters" }, FILTERS.map(function (f) {
+    body.appendChild(h("div", { class: "ennu-filters" }, FILTERS().map(function (f) {
       if ((f[0] === "image" || f[0] === "video") && !hasVideos) return null;
       return h("button", { class: "ennu-filter" + (S.filter === f[0] ? " is-active" : ""),
         onclick: function () { S.filter = f[0]; S.gridPage = 0; render(); } }, f[1]);
-    }), h("span", { class: "ennu-filter-hint", text: "Klick = auswählen · ⛶ oder Doppelklick = groß ansehen" })));
+    }), h("span", { class: "ennu-filter-hint", text: T("Click = select · ⛶ or double-click = view large", "Klick = auswählen · ⛶ oder Doppelklick = groß ansehen") })));
 
     var visible = filteredItems(items);
     var pages = Math.max(1, Math.ceil(visible.length / GRID_PAGE));
     if (S.gridPage >= pages) S.gridPage = pages - 1;
     var slice = visible.slice(S.gridPage * GRID_PAGE, (S.gridPage + 1) * GRID_PAGE);
-    if (!slice.length) { body.appendChild(emptyState("∅", "Nichts in diesem Filter", null)); return; }
+    if (!slice.length) { body.appendChild(emptyState("∅", T("Nothing in this filter", "Nichts in diesem Filter"), null)); return; }
     var clickTimer = null;
     var lastAlbum = null;
     var albumInfo = {};
@@ -458,11 +485,11 @@
       return h("div", { class: "ennu-group-head" },
         h("div", null,
           h("strong", { text: al.title }),
-          h("small", { text: (al.user ? "@" + al.user + " · " : "") + plural(own.length, "Datei", "Dateien") + (al.date ? " · " + al.date : "") })),
+          h("small", { text: (al.user ? "@" + al.user + " · " : "") + plural(own.length, T("file", "Datei"), T("files", "Dateien")) + (al.date ? " · " + al.date : "") })),
         h("div", { class: "ennu-toolbar-group" },
-          h("button", { class: "btn btn-sm btn-secondary", onclick: function () { own.forEach(function (i) { S.selected[i.key] = true; }); refreshSelection(); } }, "Alle"),
-          h("button", { class: "btn btn-sm btn-secondary", onclick: function () { own.forEach(function (i) { if (!i.imported) S.selected[i.key] = true; else delete S.selected[i.key]; }); refreshSelection(); } }, "Nur neue"),
-          h("button", { class: "btn btn-sm btn-secondary", onclick: function () { own.forEach(function (i) { delete S.selected[i.key]; }); refreshSelection(); } }, "Keine")));
+          h("button", { class: "btn btn-sm btn-secondary", onclick: function () { own.forEach(function (i) { S.selected[i.key] = true; }); refreshSelection(); } }, T("All", "Alle")),
+          h("button", { class: "btn btn-sm btn-secondary", onclick: function () { own.forEach(function (i) { if (!i.imported) S.selected[i.key] = true; else delete S.selected[i.key]; }); refreshSelection(); } }, T("Only new", "Nur neue")),
+          h("button", { class: "btn btn-sm btn-secondary", onclick: function () { own.forEach(function (i) { delete S.selected[i.key]; }); refreshSelection(); } }, T("None", "Keine"))));
     }
     body.appendChild(h("div", { class: "ennu-grid ennu-media-grid" }, slice.map(function (i) {
       var head = null;
@@ -479,9 +506,9 @@
       },
         h("img", { src: i.thumb, loading: "lazy", referrerpolicy: "no-referrer", alt: "" }),
         h("span", { class: "ennu-num", text: (i.kind === "video" ? "🎬 " : "") + "#" + i.num }),
-        i.imported ? h("span", { class: "ennu-status-badge ennu-ok", text: "✓ importiert" }) : null,
+        i.imported ? h("span", { class: "ennu-status-badge ennu-ok", text: T("✓ imported", "✓ importiert") }) : null,
         h("span", { class: "ennu-check", "aria-hidden": "true", text: "✓" }),
-        h("button", { class: "ennu-zoom", title: "Groß ansehen", onclick: function (ev) { ev.stopPropagation(); openGallerySpotlight(i.key); } }, "⛶"));
+        h("button", { class: "ennu-zoom", title: T("View large", "Groß ansehen"), onclick: function (ev) { ev.stopPropagation(); openGallerySpotlight(i.key); } }, "⛶"));
       return head ? [head, card] : card;
     })));
     if (pages > 1) {
@@ -499,7 +526,7 @@
   function backToListButton() {
     if (!S.lastListing) return null;
     return h("button", { class: "btn btn-secondary", onclick: function () { openInput(S.lastListing.input, S.lastListing.page, true); } },
-      "‹ Zurück zur Liste" + (albumSelCount() ? " (" + albumSelCount() + " markiert)" : ""));
+      T("‹ Back to list", "‹ Zurück zur Liste") + (albumSelCount() ? " (" + albumSelCount() + T(" marked)", " markiert)") : ""));
   }
 
   function toggleSelect(key, value) {
@@ -539,23 +566,23 @@
       h("aside", { class: "ennu-drawer" },
         h("div", { class: "ennu-drawer-head" },
           h("div", null,
-            h("div", { class: "ennu-eyebrow", text: "Auswahl" }),
-            h("h3", { text: plural(items.length, "Datei", "Dateien") }),
-            h("small", { text: images + " Bilder · " + (items.length - images) + " Videos" })),
-          h("button", { class: "ennu-icon-button", title: "Schließen", onclick: close }, "×")),
+            h("div", { class: "ennu-eyebrow", text: T("Selection", "Auswahl") }),
+            h("h3", { text: plural(items.length, T("file", "Datei"), T("files", "Dateien")) }),
+            h("small", { text: images + T(" images · ", " Bilder · ") + (items.length - images) + T(" videos", " Videos") })),
+          h("button", { class: "ennu-icon-button", title: T("Close", "Schließen"), onclick: close }, "×")),
         h("div", { class: "ennu-drawer-body" },
           items.length ? h("div", { class: "ennu-drawer-grid" }, items.slice(0, 600).map(function (i, idx) {
             return h("div", { class: "ennu-drawer-item" },
               h("img", { src: i.thumb, loading: "lazy", referrerpolicy: "no-referrer", alt: "",
                 onclick: function () { openSpotlight({ mode: "select", items: items, index: idx, onClose: function () { refreshSelection(); } }); } }),
               h("span", { class: "ennu-num", text: kindIcon(i) + " #" + i.num }),
-              h("button", { class: "ennu-drawer-remove", title: "Aus Auswahl entfernen", onclick: function () { toggleSelect(i.key, false); } }, "×"));
-          })) : emptyState("☐", "Nichts ausgewählt", "Klicke im Raster auf Bilder, um sie auszuwählen."),
-          items.length > 600 ? h("p", { class: "ennu-small", text: "(die ersten 600 angezeigt)" }) : null),
+              h("button", { class: "ennu-drawer-remove", title: T("Remove from selection", "Aus Auswahl entfernen"), onclick: function () { toggleSelect(i.key, false); } }, "×"));
+          })) : emptyState("☐", T("Nothing selected", "Nichts ausgewählt"), T("Click pictures in the grid to select them.", "Klicke im Raster auf Bilder, um sie auszuwählen.")),
+          items.length > 600 ? h("p", { class: "ennu-small", text: T("(showing the first 600)", "(die ersten 600 angezeigt)") }) : null),
         h("div", { class: "ennu-drawer-foot" },
-          h("button", { class: "btn btn-secondary", disabled: !items.length, onclick: function () { S.selected = {}; refreshSelection(); } }, "Alle entfernen"),
+          h("button", { class: "btn btn-secondary", disabled: !items.length, onclick: function () { S.selected = {}; refreshSelection(); } }, T("Remove all", "Alle entfernen")),
           h("button", { class: "btn btn-primary", "data-review-btn": "1", disabled: !items.length || S.busy,
-            onclick: function () { S.drawer = false; startReview(); } }, "Weiter: Metadaten prüfen ›"))));
+            onclick: function () { S.drawer = false; startReview(); } }, T("Next: review metadata ›", "Weiter: Metadaten prüfen ›")))));
   }
 
   // ------------------------------------------------------------- spotlight
@@ -574,15 +601,15 @@
         h("div", { class: "ennu-sp-topbar" },
           h("div", { class: "ennu-sp-counter" }),
           h("div", { class: "ennu-sp-tools" },
-            spButton("Verkleinern (−)", "−", function () { spZoomBy(1 / 1.25); }),
+            spButton(T("Zoom out (−)", "Verkleinern (−)"), "−", function () { spZoomBy(1 / 1.25); }),
             h("div", { class: "ennu-sp-zoom-value", text: "100%" }),
-            spButton("Vergrößern (+)", "+", function () { spZoomBy(1.25); }),
-            spButton("Zoom zurücksetzen (0)", "1:1", spResetZoom),
-            spButton("Vollbild (F)", "⛶", spFullscreen),
-            spButton("Schließen (Esc)", "×", function () { closeSpotlight(); }))),
-        h("button", { class: "ennu-sp-arrow ennu-sp-prev", title: "Vorheriges (←)", onclick: function () { spMove(-1); } }, "‹"),
+            spButton(T("Zoom in (+)", "Vergrößern (+)"), "+", function () { spZoomBy(1.25); }),
+            spButton(T("Reset zoom (0)", "Zoom zurücksetzen (0)"), "1:1", spResetZoom),
+            spButton(T("Full screen (F)", "Vollbild (F)"), "⛶", spFullscreen),
+            spButton(T("Close (Esc)", "Schließen (Esc)"), "×", function () { closeSpotlight(); }))),
+        h("button", { class: "ennu-sp-arrow ennu-sp-prev", title: T("Previous (←)", "Vorheriges (←)"), onclick: function () { spMove(-1); } }, "‹"),
         shell,
-        h("button", { class: "ennu-sp-arrow ennu-sp-next", title: "Nächstes (→)", onclick: function () { spMove(1); } }, "›"),
+        h("button", { class: "ennu-sp-arrow ennu-sp-next", title: T("Next (→)", "Nächstes (→)"), onclick: function () { spMove(1); } }, "›"),
         h("div", { class: "ennu-sp-thumbs" }),
         h("div", { class: "ennu-sp-footer" },
           h("div", { class: "ennu-sp-info" },
@@ -687,8 +714,9 @@
       note.style.display = "";
       append(note, [h("span", { class: "ennu-sp-video-icon", text: "▶" }),
         h("div", null, h("b", { text: "Video" }),
-          h("small", { text: "erome erlaubt keine Wiedergabe außerhalb der eigenen Seite - hier nur das Vorschaubild." })),
-        item.page_url ? h("a", { class: "btn btn-sm btn-secondary", href: item.page_url, target: "_blank", rel: "noreferrer" }, "Auf erome ansehen ↗") : null]);
+          h("small", { text: T("erome does not allow playback outside its own site - only the preview is shown here.",
+            "erome erlaubt keine Wiedergabe außerhalb der eigenen Seite - hier nur das Vorschaubild.") })),
+        item.page_url ? h("a", { class: "btn btn-sm btn-secondary", href: item.page_url, target: "_blank", rel: "noreferrer" }, T("Watch on erome ↗", "Auf erome ansehen ↗")) : null]);
     } else if (item.url && item.url !== item.thumb) {
       var key = item.key;
       var full = new Image();
@@ -699,13 +727,14 @@
     spEl(".ennu-sp-counter").textContent = (SP.index + 1) + " / " + SP.items.length;
     var p = S.preview || {};
     var title = item.album_title || (p.type === "model" ? p.model.name : p.album ? p.album.title : "");
-    spEl(".ennu-sp-title").textContent = (title ? title + " · " : "") + (item.kind === "video" ? "Video" : "Bild") + " #" + item.num;
+    spEl(".ennu-sp-title").textContent = (title ? title + " · " : "") + (item.kind === "video" ? "Video" : T("Image", "Bild")) + " #" + item.num;
     var meta = clear(spEl(".ennu-sp-meta"));
     append(meta, [
-      item.imported ? h("span", { class: "ennu-chip ennu-chip-ok", text: "✓ bereits importiert" }) : null,
+      item.imported ? h("span", { class: "ennu-chip ennu-chip-ok", text: T("✓ already imported", "✓ bereits importiert") }) : null,
       SP.mode === "classify"
-        ? h("span", { class: "ennu-sp-hint", text: "Tasten 1-9 schalten Performer/Tags für diese Datei, A = alle, N = keine, ←/→ blättern" })
-        : h("span", { class: "ennu-sp-hint", text: "Leertaste = auswählen, ←/→ blättern, Mausrad = Zoom" })]);
+        ? h("span", { class: "ennu-sp-hint", text: T("Keys 1-9 toggle performers/tags for this file, A = all, N = none, ←/→ browse",
+          "Tasten 1-9 schalten Performer/Tags für diese Datei, A = alle, N = keine, ←/→ blättern") })
+        : h("span", { class: "ennu-sp-hint", text: T("Space = select, ←/→ browse, mouse wheel = zoom", "Leertaste = auswählen, ←/→ blättern, Mausrad = Zoom") })]);
     spRenderActions();
     spRenderThumbs();
     // preload neighbours
@@ -724,13 +753,13 @@
       box.appendChild(h("button", { class: "ennu-sp-select" + (on ? " is-on" : ""),
         onclick: function () { toggleSelect(item.key); spRenderActions(); spRenderThumbs(); } },
         h("span", { class: "ennu-sp-select-box", text: on ? "✓" : "" }),
-        on ? "Ausgewählt" : "Auswählen"));
-      box.appendChild(h("span", { class: "ennu-sp-selcount", text: selCount() + " ausgewählt" }));
+        on ? T("Selected", "Ausgewählt") : T("Select", "Auswählen")));
+      box.appendChild(h("span", { class: "ennu-sp-selcount", text: selCount() + T(" selected", " ausgewählt") }));
       return;
     }
     var cols = classifyColumns();
     if (!cols.length) {
-      box.appendChild(h("span", { class: "ennu-small", text: "Keine Performer/Tags zum Zuordnen (Schritt 2 prüfen)." }));
+      box.appendChild(h("span", { class: "ennu-small", text: T("No performers/tags to assign (check step 2).", "Keine Performer/Tags zum Zuordnen (Schritt 2 prüfen).") }));
       return;
     }
     var chips = h("div", { class: "ennu-sp-chips" });
@@ -738,7 +767,7 @@
       var active = !isExcluded(item.key, c);
       chips.appendChild(h("button", {
         class: "ennu-assign-chip ennu-assign-" + c.kind + (active ? " is-on" : ""),
-        title: (active ? "zugeordnet" : "nicht zugeordnet") + " - klicken oder Taste " + (idx + 1),
+        title: (active ? T("assigned", "zugeordnet") : T("not assigned", "nicht zugeordnet")) + T(" - click or press ", " - klicken oder Taste ") + (idx + 1),
         onclick: function () { toggleExclude(item.key, c); spRenderActions(); spRenderThumbs(); }
       }, idx < 9 ? h("kbd", { text: String(idx + 1) }) : null,
         h("span", { text: (c.kind === "performers" ? "👤 " : "#") + c.label }),
@@ -746,8 +775,8 @@
     });
     box.appendChild(chips);
     box.appendChild(h("div", { class: "ennu-sp-chip-actions" },
-      h("button", { class: "btn btn-sm btn-secondary", onclick: function () { setAllForFile(item.key, true); spRenderActions(); spRenderThumbs(); } }, "Alle (A)"),
-      h("button", { class: "btn btn-sm btn-secondary", onclick: function () { setAllForFile(item.key, false); spRenderActions(); spRenderThumbs(); } }, "Keine (N)")));
+      h("button", { class: "btn btn-sm btn-secondary", onclick: function () { setAllForFile(item.key, true); spRenderActions(); spRenderThumbs(); } }, T("All (A)", "Alle (A)")),
+      h("button", { class: "btn btn-sm btn-secondary", onclick: function () { setAllForFile(item.key, false); spRenderActions(); spRenderThumbs(); } }, T("None (N)", "Keine (N)"))));
   }
 
   function spRenderThumbs() {
@@ -862,12 +891,14 @@
   }
 
   // ------------------------------------------------------------- review
-  var STEPS = [
-    ["details", "Details", "Titel, Datum und Beschreibung"],
-    ["mapping", "Zuordnung", "Performer, Studio und Tags mit Stash abgleichen"],
-    ["files", "Pro Datei", "Bilder ansehen und Performer/Tags je Datei zuordnen"],
-    ["final", "Prüfen", "Zusammenfassung und Import"]
-  ];
+  function STEPS() {
+    return [
+      ["details", "Details", T("Title, date and description", "Titel, Datum und Beschreibung")],
+      ["mapping", T("Mapping", "Zuordnung"), T("Match performers, studio and tags with Stash", "Performer, Studio und Tags mit Stash abgleichen")],
+      ["files", T("Per file", "Pro Datei"), T("View pictures and assign performers/tags per file", "Bilder ansehen und Performer/Tags je Datei zuordnen")],
+      ["final", T("Review", "Prüfen"), T("Summary and import", "Zusammenfassung und Import")]
+    ];
+  }
 
   // Merge the drafts of several albums. Every performer/tag remembers which albums it
   // came from, so it is pre-unticked for files of the other albums (step "Pro Datei").
@@ -913,7 +944,7 @@
             user: x.album.user || "", url: x.album.page_url };
         });
         if (multi.users.length > 1) {
-          reviewed.studio = { name: "Uploader je Album", per_album: true, users: multi.users, status: "missing" };
+          reviewed.studio = { name: T("Uploader per album", "Uploader je Album"), per_album: true, users: multi.users, status: "missing" };
           markSuggested(reviewed.studio);
         }
         var sel = selectedItems();
@@ -1044,14 +1075,14 @@
               : x.image ? h("img", { class: "ennu-picker-avatar", src: x.image, alt: "", loading: "lazy" })
               : h("span", { class: "ennu-picker-avatar", text: KIND_ICON[kind] }),
             h("div", { class: "ennu-picker-text" },
-              x.create ? h("strong", null, "\u201e" + x.name + "\u201c neu anlegen")
+              x.create ? h("strong", null, T("Create \u201c" + x.name + "\u201d", "\u201e" + x.name + "\u201c neu anlegen"))
                 : h("strong", null, highlight(x.name, q), x.disambiguation ? h("small", { text: " (" + x.disambiguation + ")" }) : null),
-              alias ? h("small", null, "auch: ", highlight(alias, q)) : null),
-            used ? h("small", { class: "ennu-picker-used", text: "✓ schon dabei" })
-              : x.count ? h("small", { class: "ennu-picker-count", title: "Szenen + Bilder in Stash", text: String(x.count) }) : null));
+              alias ? h("small", null, T("also: ", "auch: "), highlight(alias, q)) : null),
+            used ? h("small", { class: "ennu-picker-used", text: T("✓ already added", "✓ schon dabei") })
+              : x.count ? h("small", { class: "ennu-picker-count", title: T("Scenes + images in Stash", "Szenen + Bilder in Stash"), text: String(x.count) }) : null));
         });
       });
-      if (!options.length) menu.appendChild(h("div", { class: "ennu-picker-empty", text: q ? "nichts gefunden" : "noch keine Vorschläge" }));
+      if (!options.length) menu.appendChild(h("div", { class: "ennu-picker-empty", text: q ? T("nothing found", "nichts gefunden") : T("no suggestions yet", "noch keine Vorschläge") }));
       // first selectable option is active
       var first = options.findIndex(function (x) { return !taken(x); });
       setActive(first < 0 ? 0 : first);
@@ -1062,19 +1093,19 @@
       var my = ++seq;
       if (!q) {
         var recent = recentList(kind).slice(0, 8);
-        show([{ label: "Zuletzt verwendet", items: recent }], "");
+        show([{ label: T("Recently used", "Zuletzt verwendet"), items: recent }], "");
         var top = await topEntities(kind);
         if (my !== seq || document.activeElement !== input) return;
         var seen = {};
         recent.forEach(function (x) { seen[x.name.toLowerCase()] = true; });
-        show([{ label: "Zuletzt verwendet", items: recent },
-              { label: "Häufig in Stash", items: top.filter(function (x) { return !seen[x.name.toLowerCase()]; }) }], "");
+        show([{ label: T("Recently used", "Zuletzt verwendet"), items: recent },
+              { label: T("Often used in Stash", "Häufig in Stash"), items: top.filter(function (x) { return !seen[x.name.toLowerCase()]; }) }], "");
         return;
       }
       if (!options.length || menu.querySelector(".ennu-picker-empty")) {
         clear(menu);
         options = [];
-        menu.appendChild(h("div", { class: "ennu-picker-empty", text: "suche …" }));
+        menu.appendChild(h("div", { class: "ennu-picker-empty", text: T("searching …", "suche …") }));
       }
       menu.classList.add("is-open");
       var list;
@@ -1124,7 +1155,9 @@
       : { name: x.name, action: "create", status: "missing", aliases: [] };
   }
 
-  var STATUS_LABEL = { exists: "vorhanden", mapped: "gemappt", missing: "neu", ignored: "ignoriert" };
+  function STATUS_LABEL() {
+    return { exists: T("exists", "vorhanden"), mapped: T("mapped", "gemappt"), missing: T("new", "neu"), ignored: T("ignored", "ignoriert") };
+  }
 
   function markSuggested(e) { e.suggested = true; e.action = "skip"; }
   function isPending(e) { return !!(e && e.suggested && e.action === "skip"); }
@@ -1138,27 +1171,28 @@
       row.className = "ennu-entity-row" + (accepted ? "" : " ennu-entity-suggested");
       append(row, [
         h("div", { class: "ennu-entity-main" },
-          h("div", { class: "ennu-entity-name" }, h("strong", { text: "Uploader je Album" }),
-            h("small", { text: e.users.length + " verschiedene: " + e.users.slice(0, 6).join(", ") + (e.users.length > 6 ? " …" : "") })),
-          accepted ? null : h("span", { class: "ennu-badge ennu-st-suggested", text: "Vorschlag" }),
-          h("span", { class: "ennu-entity-target", text: accepted ? "→ jedes Album bekommt seinen Uploader als Studio" : "→ Vorschlag - wird nicht übernommen" })),
+          h("div", { class: "ennu-entity-name" }, h("strong", { text: T("Uploader per album", "Uploader je Album") }),
+            h("small", { text: e.users.length + T(" different: ", " verschiedene: ") + e.users.slice(0, 6).join(", ") + (e.users.length > 6 ? " …" : "") })),
+          accepted ? null : h("span", { class: "ennu-badge ennu-st-suggested", text: T("Suggestion", "Vorschlag") }),
+          h("span", { class: "ennu-entity-target", text: accepted ? T("→ each album gets its uploader as studio", "→ jedes Album bekommt seinen Uploader als Studio")
+            : T("→ suggestion - will not be applied", "→ Vorschlag - wird nicht übernommen") })),
         h("div", { class: "ennu-entity-controls" },
-          accepted ? h("button", { class: "btn btn-sm btn-secondary", onclick: function () { markSuggested(e); render(); } }, "verwerfen")
-            : h("button", { class: "btn btn-sm btn-primary", onclick: function () { e.action = "create"; render(); } }, "✓ Übernehmen"),
-          onRemove ? h("button", { class: "ennu-icon-button", title: "Entfernen", onclick: onRemove }, "×") : null)
+          accepted ? h("button", { class: "btn btn-sm btn-secondary", onclick: function () { markSuggested(e); render(); } }, T("discard", "verwerfen"))
+            : h("button", { class: "btn btn-sm btn-primary", onclick: function () { e.action = "create"; render(); } }, T("✓ Apply", "✓ Übernehmen")),
+          onRemove ? h("button", { class: "ennu-icon-button", title: T("Remove", "Entfernen"), onclick: onRemove }, "×") : null)
       ]);
       return row;
     }
-    var target = e.action === "use" ? (e.target || e.name) : e.action === "create" ? e.name + " (wird angelegt)"
-      : isPending(e) ? "Vorschlag - wird nicht übernommen" : "wird ignoriert";
+    var target = e.action === "use" ? (e.target || e.name) : e.action === "create" ? e.name + T(" (will be created)", " (wird angelegt)")
+      : isPending(e) ? T("suggestion - will not be applied", "Vorschlag - wird nicht übernommen") : T("will be ignored", "wird ignoriert");
     var actions = h("select", { class: "form-control form-control-sm ennu-select",
       onchange: function () { e.action = actions.value; render(); } },
-      e.id ? h("option", { value: "use", text: "Verwenden: " + (e.target || e.name) }) : null,
-      h("option", { value: "create", text: "Neu anlegen" }),
-      h("option", { value: "skip", text: "Ignorieren" }));
+      e.id ? h("option", { value: "use", text: T("Use: ", "Verwenden: ") + (e.target || e.name) }) : null,
+      h("option", { value: "create", text: T("Create new", "Neu anlegen") }),
+      h("option", { value: "skip", text: T("Ignore", "Ignorieren") }));
     actions.value = e.action;
     var mapper = e.marker ? null : entityPicker(kind, {
-      placeholder: "… auf Stash-Eintrag mappen",
+      placeholder: T("… map to a Stash entry", "… auf Stash-Eintrag mappen"),
       allowCreate: false,
       onPick: function (x) { e.id = x.id; e.target = x.name; e.action = "use"; e.status = "mapped"; render(); }
     });
@@ -1168,20 +1202,21 @@
       h("div", { class: "ennu-entity-main" },
         h("div", { class: "ennu-entity-name" },
           h("strong", { text: e.name }),
-          e.marker ? h("small", { text: "Import-Markierung" }) : null,
-          multi ? h("small", { text: "aus " + e.sources.length + " von " + S.review.albums.length + " Alben" }) : null),
-        h("span", { class: "ennu-badge ennu-st-" + e.status, text: STATUS_LABEL[e.status] || e.status }),
-        isPending(e) ? h("span", { class: "ennu-badge ennu-st-suggested", text: "Vorschlag" }) : null,
+          e.marker ? h("small", { text: T("import marker", "Import-Markierung") }) : null,
+          multi ? h("small", { text: T("from " + e.sources.length + " of " + S.review.albums.length + " albums",
+          "aus " + e.sources.length + " von " + S.review.albums.length + " Alben") }) : null),
+        h("span", { class: "ennu-badge ennu-st-" + e.status, text: STATUS_LABEL()[e.status] || e.status }),
+        isPending(e) ? h("span", { class: "ennu-badge ennu-st-suggested", text: T("Suggestion", "Vorschlag") }) : null,
         h("span", { class: "ennu-entity-target", text: "→ " + target })),
       h("div", { class: "ennu-entity-controls" },
-        isPending(e) ? h("button", { class: "btn btn-sm btn-primary", title: (e.id ? "vorhandenen Eintrag verwenden: " + (e.target || e.name) : "neu anlegen"),
-          onclick: function () { acceptSuggestion(e); render(); } }, "✓ Übernehmen") : null,
+        isPending(e) ? h("button", { class: "btn btn-sm btn-primary", title: (e.id ? T("use existing entry: ", "vorhandenen Eintrag verwenden: ") + (e.target || e.name) : T("create new", "neu anlegen")),
+          onclick: function () { acceptSuggestion(e); render(); } }, T("✓ Apply", "✓ Übernehmen")) : null,
         isPending(e) ? null : actions,
         mapper,
         e.action === "skip" && !e.marker && !isPending(e) ? h("label", { class: "ennu-small ennu-inline-check" },
           h("input", { type: "checkbox", checked: e.remember_ignore, onchange: function (ev) { e.remember_ignore = ev.target.checked; } }),
-          " immer ignorieren") : null,
-        onRemove ? h("button", { class: "ennu-icon-button", title: "Entfernen", onclick: onRemove }, "×") : null)
+          T(" always ignore", " immer ignorieren")) : null,
+        onRemove ? h("button", { class: "ennu-icon-button", title: T("Remove", "Entfernen"), onclick: onRemove }, "×") : null)
     ]);
     return row;
   }
@@ -1192,16 +1227,16 @@
     var images = items.filter(function (i) { return i.kind === "image"; }).length;
     body.appendChild(h("div", { class: "ennu-scene-header" },
       h("div", null,
-        h("div", { class: "ennu-eyebrow", text: "Import prüfen" }),
-        h("h2", { text: r.multi ? plural(r.albums.length, "Album", "Alben") + " - " + plural(r.albums.length, "Galerie", "Galerien") : (r.title || "(ohne Titel)") }),
+        h("div", { class: "ennu-eyebrow", text: T("Review import", "Import prüfen") }),
+        h("h2", { text: r.multi ? plural(r.albums.length, T("album", "Album"), T("albums", "Alben")) + " - " + plural(r.albums.length, T("gallery", "Galerie"), T("galleries", "Galerien")) : (r.title || T("(untitled)", "(ohne Titel)")) }),
         h("div", { class: "ennu-facts" },
-          h("span", { class: "ennu-chip ennu-chip-accent", text: plural(items.length, "Datei", "Dateien") }),
-          h("span", { class: "ennu-chip", text: images + " Bilder" }),
-          h("span", { class: "ennu-chip", text: (items.length - images) + " Videos" }))),
+          h("span", { class: "ennu-chip ennu-chip-accent", text: plural(items.length, T("file", "Datei"), T("files", "Dateien")) }),
+          h("span", { class: "ennu-chip", text: images + T(" images", " Bilder") }),
+          h("span", { class: "ennu-chip", text: (items.length - images) + T(" videos", " Videos") }))),
       h("div", { class: "ennu-scene-actions" },
-        h("button", { class: "btn btn-secondary", onclick: function () { S.review = null; render(); } }, "‹ Zurück zur Auswahl"))));
+        h("button", { class: "btn btn-secondary", onclick: function () { S.review = null; render(); } }, T("‹ Back to selection", "‹ Zurück zur Auswahl")))));
 
-    body.appendChild(h("div", { class: "ennu-stepper" }, STEPS.map(function (s, idx) {
+    body.appendChild(h("div", { class: "ennu-stepper" }, STEPS().map(function (s, idx) {
       return h("button", { class: "ennu-stepper-item" + (idx === S.step ? " is-active" : "") + (idx < S.step ? " is-done" : ""),
         onclick: function () { S.step = idx; render(); window.scrollTo(0, 0); } },
         h("span", { text: idx < S.step ? "✓" : String(idx + 1) }),
@@ -1215,18 +1250,18 @@
     else if (S.step === 2) renderStepFiles(section, items);
     else renderStepFinal(section, r, items);
 
-    var last = S.step === STEPS.length - 1;
+    var last = S.step === STEPS().length - 1;
     body.appendChild(h("div", { class: "ennu-review-footer" },
       h("button", { class: "btn btn-secondary", onclick: function () {
         if (S.step === 0) { S.review = null; } else { S.step -= 1; }
         render(); window.scrollTo(0, 0);
-      } }, S.step === 0 ? "‹ Auswahl" : "‹ Zurück"),
-      h("div", { class: "ennu-review-footer-copy", text: "Schritt " + (S.step + 1) + " von " + STEPS.length }),
+      } }, S.step === 0 ? T("‹ Selection", "‹ Auswahl") : T("‹ Back", "‹ Zurück")),
+      h("div", { class: "ennu-review-footer-copy", text: T("Step ", "Schritt ") + (S.step + 1) + T(" of ", " von ") + STEPS().length }),
       last
         ? h("button", { class: "btn btn-primary btn-lg", disabled: S.busy || !items.length, onclick: submitImport },
-            "⇣ Importieren (" + items.length + ")")
+            T("⇣ Import (", "⇣ Importieren (") + items.length + ")")
         : h("button", { class: "btn btn-primary", onclick: function () { S.step += 1; render(); window.scrollTo(0, 0); } },
-            "Weiter: " + STEPS[S.step + 1][1] + " ›")));
+            T("Next: ", "Weiter: ") + STEPS()[S.step + 1][1] + " ›")));
   }
 
   function stepHeading(title, copy) {
@@ -1234,24 +1269,25 @@
   }
 
   function renderStepDetailsMulti(section, r, items) {
-    section.appendChild(stepHeading("Details", "Jedes Album wird eine eigene Galerie in Stash. Titel, Datum und Beschreibung kommen vom jeweiligen Album und lassen sich hier ändern."));
+    section.appendChild(stepHeading("Details", T("Every album becomes its own gallery in Stash. Title, date and description come from the album and can be changed here.",
+      "Jedes Album wird eine eigene Galerie in Stash. Titel, Datum und Beschreibung kommen vom jeweiligen Album und lassen sich hier ändern.")));
     section.appendChild(h("div", { class: "ennu-field-row" },
       h("label", { class: "ennu-option-card" },
         h("input", { type: "checkbox", checked: r.organized, onchange: function (ev) { r.organized = ev.target.checked; } }),
-        h("div", null, h("strong", { text: "Als organisiert markieren" }), h("small", { text: "setzt 'organized' auf Galerien, Bilder und Szenen" })))));
+        h("div", null, h("strong", { text: T("Mark as organized", "Als organisiert markieren") }), h("small", { text: T("sets 'organized' on galleries, images and scenes", "setzt 'organized' auf Galerien, Bilder und Szenen") })))));
     section.appendChild(h("div", { class: "ennu-album-list" }, r.albums.map(function (a) {
       var own = items.filter(function (i) { return i.album_id === a.id; });
       var img = own.filter(function (i) { return i.kind === "image"; }).length;
       return h("div", { class: "ennu-album-row" },
-        h("button", { class: "ennu-review-thumb ennu-album-thumb", title: "Dateien ansehen",
+        h("button", { class: "ennu-review-thumb ennu-album-thumb", title: T("View files", "Dateien ansehen"),
           onclick: function () { openSpotlight({ mode: "select", items: own, index: 0, onClose: render }); } },
           own[0] ? h("img", { src: own[0].thumb, loading: "lazy", referrerpolicy: "no-referrer", alt: "" }) : null),
         h("div", { class: "ennu-album-fields" },
-          h("input", { class: "form-control", value: a.title, title: "Titel", oninput: function (ev) { a.title = ev.target.value; } }),
+          h("input", { class: "form-control", value: a.title, title: T("Title", "Titel"), oninput: function (ev) { a.title = ev.target.value; } }),
           h("div", { class: "ennu-album-meta" },
             h("input", { class: "form-control form-control-sm", type: "date", value: a.date || "", onchange: function (ev) { a.date = ev.target.value || null; } }),
             a.user ? h("span", { class: "ennu-chip", text: "@" + a.user }) : null,
-            h("span", { class: "ennu-chip", text: img + " Bilder · " + (own.length - img) + " Videos" }),
+            h("span", { class: "ennu-chip", text: img + T(" images · ", " Bilder · ") + (own.length - img) + T(" videos", " Videos") }),
             h("a", { class: "ennu-ext", href: a.url, target: "_blank", rel: "noreferrer", text: "↗" }))));
     })));
   }
@@ -1259,31 +1295,31 @@
   function renderStepDetails(section, r, items) {
     var p = S.preview;
     if (r.multi) return renderStepDetailsMulti(section, r, items);
-    section.appendChild(stepHeading("Details", "Diese Angaben bekommen Galerie und Szenen in Stash."));
+    section.appendChild(stepHeading("Details", T("The gallery and scenes in Stash get these details.", "Diese Angaben bekommen Galerie und Szenen in Stash.")));
     var form = h("div", { class: "ennu-form" },
-      h("label", { class: "ennu-field" }, h("span", { text: "Titel" }),
+      h("label", { class: "ennu-field" }, h("span", { text: T("Title", "Titel") }),
         h("input", { class: "form-control", value: r.title, oninput: function (ev) { r.title = ev.target.value; } })),
       h("div", { class: "ennu-field-row" },
-        h("label", { class: "ennu-field" }, h("span", { text: "Datum" }),
+        h("label", { class: "ennu-field" }, h("span", { text: T("Date", "Datum") }),
           h("input", { class: "form-control", type: "date", value: r.date || "", onchange: function (ev) { r.date = ev.target.value || null; } })),
         h("label", { class: "ennu-option-card" },
           h("input", { type: "checkbox", checked: r.organized, onchange: function (ev) { r.organized = ev.target.checked; } }),
-          h("div", null, h("strong", { text: "Als organisiert markieren" }), h("small", { text: "setzt 'organized' auf Galerie, Bilder und Szenen" }))),
+          h("div", null, h("strong", { text: T("Mark as organized", "Als organisiert markieren") }), h("small", { text: T("sets 'organized' on the gallery, images and scenes", "setzt 'organized' auf Galerie, Bilder und Szenen") }))),
         p.type === "model" && !p.watch ? h("label", { class: "ennu-option-card" },
           h("input", { type: "checkbox", checked: r.watch, onchange: function (ev) { r.watch = ev.target.checked; } }),
-          h("div", null, h("strong", { text: "In meine Liste aufnehmen" }), h("small", { text: "neue Bilder dieses Models später zählen" }))) : null),
-      p.type === "album" ? h("label", { class: "ennu-field" }, h("span", { text: "Beschreibung" }),
+          h("div", null, h("strong", { text: T("Add to my list", "In meine Liste aufnehmen") }), h("small", { text: T("count new images of this model later", "neue Bilder dieses Models später zählen") }))) : null),
+      p.type === "album" ? h("label", { class: "ennu-field" }, h("span", { text: T("Description", "Beschreibung") }),
         h("textarea", { class: "form-control", rows: 3, oninput: function (ev) { r.details = ev.target.value; } }, r.details || "")) : null);
     var thumbs = items.slice(0, 12);
     section.appendChild(h("div", { class: "ennu-two-col" }, form,
       h("div", { class: "ennu-review-thumbs" },
-        h("div", { class: "ennu-eyebrow", text: "Auswahl (" + items.length + ")" }),
+        h("div", { class: "ennu-eyebrow", text: T("Selection (", "Auswahl (") + items.length + ")" }),
         h("div", { class: "ennu-review-thumb-grid" }, thumbs.map(function (i, idx) {
           return h("button", { class: "ennu-review-thumb", onclick: function () { openSpotlight({ mode: "select", items: items, index: idx, onClose: render }); } },
             h("img", { src: i.thumb, loading: "lazy", referrerpolicy: "no-referrer", alt: "" }),
             i.kind === "video" ? h("span", { text: "▶" }) : null);
         })),
-        items.length > thumbs.length ? h("small", { text: "+ " + (items.length - thumbs.length) + " weitere" }) : null)));
+        items.length > thumbs.length ? h("small", { text: "+ " + (items.length - thumbs.length) + T(" more", " weitere") }) : null)));
   }
 
   function addEntityInput(kind, list, placeholder) {
@@ -1299,25 +1335,27 @@
   }
 
   function renderStepMapping(section, r) {
-    section.appendChild(stepHeading("Zuordnung", "Jeder Name wird mit Stash abgeglichen: vorhanden, neu anlegen, ignorieren oder auf einen anderen Eintrag mappen. Studio und Tags der Seite sind nur Vorschläge und werden erst mit \u201eÜbernehmen\u201c angewendet. Mappings werden für nächste Importe gemerkt."));
+    section.appendChild(stepHeading(T("Mapping", "Zuordnung"), T("Every name is matched with Stash: existing, create new, ignore, or map to another entry. Studio and tags from the site are only suggestions and are applied only with “Apply”. Mappings are remembered for later imports.",
+      "Jeder Name wird mit Stash abgeglichen: vorhanden, neu anlegen, ignorieren oder auf einen anderen Eintrag mappen. Studio und Tags der Seite sind nur Vorschläge und werden erst mit \u201eÜbernehmen\u201c angewendet. Mappings werden für nächste Importe gemerkt.")));
     var perf = h("div", { class: "ennu-entity-section" },
       h("div", { class: "ennu-entity-section-head" }, h("h4", { text: "👤 Performer (" + r.performers.length + ")" })));
     r.performers.forEach(function (e, idx) {
       perf.appendChild(entityRow("performer", e, function () { r.performers.splice(idx, 1); render(); }));
     });
-    if (!r.performers.length) perf.appendChild(h("p", { class: "ennu-small ennu-muted", text: "Noch keine Performer." }));
-    perf.appendChild(addEntityInput("performers", r.performers, "Performer hinzufügen - tippen für Vorschläge aus Stash"));
+    if (!r.performers.length) perf.appendChild(h("p", { class: "ennu-small ennu-muted", text: T("No performers yet.", "Noch keine Performer.") }));
+    perf.appendChild(addEntityInput("performers", r.performers, T("Add performer - type for suggestions from Stash", "Performer hinzufügen - tippen für Vorschläge aus Stash")));
     section.appendChild(perf);
 
     var studio = h("div", { class: "ennu-entity-section" },
       h("div", { class: "ennu-entity-section-head" }, h("h4", { text: "🏢 Studio" })));
     if (r.studio) studio.appendChild(entityRow("studio", r.studio, function () { r.studio = null; render(); }));
-    else studio.appendChild(h("p", { class: "ennu-small ennu-muted", text: "Kein Studio." }));
+    else studio.appendChild(h("p", { class: "ennu-small ennu-muted", text: T("No studio.", "Kein Studio.") }));
     if (r.studio && r.studio.suggested && !r.studio.per_album && r.studio.action !== "skip") {
-      studio.appendChild(h("button", { class: "btn btn-sm btn-link", onclick: function () { markSuggested(r.studio); render(); } }, "doch nicht übernehmen"));
+      studio.appendChild(h("button", { class: "btn btn-sm btn-link", onclick: function () { markSuggested(r.studio); render(); } }, T("don't apply after all", "doch nicht übernehmen")));
     }
     var studioPicker = entityPicker("studio", {
-      placeholder: r.studio ? "… stattdessen ein anderes Studio wählen" : "Studio wählen - tippen für Vorschläge aus Stash",
+      placeholder: r.studio ? T("… pick another studio instead", "… stattdessen ein anderes Studio wählen")
+        : T("Pick a studio - type for suggestions from Stash", "Studio wählen - tippen für Vorschläge aus Stash"),
       wide: true,
       taken: function (x) { return !!(r.studio && !r.studio.per_album && sameEntity(r.studio, x)); },
       onPick: function (x) { r.studio = entityFromPick(x); render(); }
@@ -1328,55 +1366,57 @@
 
     var tags = h("div", { class: "ennu-entity-section" },
       h("div", { class: "ennu-entity-section-head" },
-        h("h4", { text: "# Tags (" + r.tags.filter(function (t) { return t.action !== "skip"; }).length + " von " + r.tags.length + " übernommen)" }),
+        h("h4", { text: "# Tags (" + r.tags.filter(function (t) { return t.action !== "skip"; }).length + T(" of ", " von ") + r.tags.length + T(" applied)", " übernommen)") }),
         h("div", { class: "ennu-toolbar-group" },
           h("button", { class: "btn btn-sm btn-primary", disabled: !r.tags.some(isPending),
-            onclick: function () { r.tags.forEach(function (t) { if (isPending(t)) acceptSuggestion(t); }); render(); } }, "✓ alle Vorschläge übernehmen"),
-          h("button", { class: "btn btn-sm btn-secondary", onclick: function () { r.tags.forEach(function (t) { if (t.suggested && !t.marker) markSuggested(t); }); render(); } }, "alle Vorschläge verwerfen"))));
+            onclick: function () { r.tags.forEach(function (t) { if (isPending(t)) acceptSuggestion(t); }); render(); } }, T("✓ apply all suggestions", "✓ alle Vorschläge übernehmen")),
+          h("button", { class: "btn btn-sm btn-secondary", onclick: function () { r.tags.forEach(function (t) { if (t.suggested && !t.marker) markSuggested(t); }); render(); } }, T("discard all suggestions", "alle Vorschläge verwerfen")))));
     r.tags.forEach(function (e, idx) {
       tags.appendChild(entityRow("tag", e, function () { r.tags.splice(idx, 1); render(); }));
     });
-    tags.appendChild(addEntityInput("tags", r.tags, "Tag hinzufügen - tippen für Vorschläge aus Stash"));
+    tags.appendChild(addEntityInput("tags", r.tags, T("Add tag - type for suggestions from Stash", "Tag hinzufügen - tippen für Vorschläge aus Stash")));
     section.appendChild(tags);
   }
 
   function renderStepFiles(section, items) {
     var cols = classifyColumns();
-    section.appendChild(stepHeading("Pro Datei zuordnen",
-      "Standard: alle Performer und Tags gelten für alle Dateien. Hier abwählen, was auf einem Bild nicht zu sehen ist. Die Galerie bekommt immer alle; das Studio und die Import-Markierung gelten für alle Dateien."));
+    section.appendChild(stepHeading(T("Assign per file", "Pro Datei zuordnen"),
+      T("By default all performers and tags apply to all files. Untick here what is not visible in a picture. The gallery always gets all of them; the studio and the import marker apply to all files.",
+        "Standard: alle Performer und Tags gelten für alle Dateien. Hier abwählen, was auf einem Bild nicht zu sehen ist. Die Galerie bekommt immer alle; das Studio und die Import-Markierung gelten für alle Dateien.")));
     if (!cols.length) {
-      section.appendChild(emptyState("👤", "Nichts zuzuordnen",
-        "Es gibt keine Performer oder Tags, die angewendet werden. Im Schritt 'Zuordnung' kannst du welche hinzufügen."));
+      section.appendChild(emptyState("👤", T("Nothing to assign", "Nichts zuzuordnen"),
+        T("There are no performers or tags to apply. You can add some in the 'Mapping' step.",
+          "Es gibt keine Performer oder Tags, die angewendet werden. Im Schritt 'Zuordnung' kannst du welche hinzufügen.")));
       return;
     }
     if (!items.length) return;
     section.appendChild(h("div", { class: "ennu-toolbar" },
-      h("div", { class: "ennu-selection-count", text: plural(items.length, "Datei", "Dateien") + " · " + plural(cols.length, "Spalte", "Spalten") }),
+      h("div", { class: "ennu-selection-count", text: plural(items.length, T("file", "Datei"), T("files", "Dateien")) + " · " + plural(cols.length, T("column", "Spalte"), T("columns", "Spalten")) }),
       h("div", { class: "ennu-toolbar-actions" },
         h("button", { class: "btn btn-primary", onclick: function () {
           openSpotlight({ mode: "classify", items: items, index: S.matrixPage * MATRIX_PAGE, onClose: render });
-        } }, "⛶ Im Großbild durchgehen"))));
+        } }, T("⛶ Go through in large view", "⛶ Im Großbild durchgehen")))));
 
     var pages = Math.max(1, Math.ceil(items.length / MATRIX_PAGE));
     if (S.matrixPage >= pages) S.matrixPage = pages - 1;
     var start = S.matrixPage * MATRIX_PAGE;
     var slice = items.slice(start, start + MATRIX_PAGE);
 
-    var headRow = h("tr", null, h("th", { class: "ennu-matrix-image-head", text: "Datei" }), cols.map(function (c) {
+    var headRow = h("tr", null, h("th", { class: "ennu-matrix-image-head", text: T("File", "Datei") }), cols.map(function (c) {
       var n = columnCount(c, items);
       return h("th", { class: "ennu-matrix-col ennu-matrix-" + c.kind },
         h("div", { class: "ennu-matrix-col-head" },
           h("strong", { title: c.name, text: (c.kind === "performers" ? "👤 " : "#") + c.label }),
           h("small", { class: n === items.length ? "" : "is-partial", text: n + " / " + items.length }),
           h("div", { class: "ennu-matrix-bulk" },
-            h("button", { class: "btn btn-sm btn-secondary", title: "auf allen Dateien", onclick: function () { items.forEach(function (i) { setExcluded(i.key, c, false); }); render(); } }, "Alle"),
-            h("button", { class: "btn btn-sm btn-secondary", title: "auf keiner Datei", onclick: function () { items.forEach(function (i) { setExcluded(i.key, c, true); }); render(); } }, "Keine"))));
+            h("button", { class: "btn btn-sm btn-secondary", title: T("on all files", "auf allen Dateien"), onclick: function () { items.forEach(function (i) { setExcluded(i.key, c, false); }); render(); } }, T("All", "Alle")),
+            h("button", { class: "btn btn-sm btn-secondary", title: T("on no file", "auf keiner Datei"), onclick: function () { items.forEach(function (i) { setExcluded(i.key, c, true); }); render(); } }, T("None", "Keine")))));
     }));
     var rows = slice.map(function (i, k) {
       var idx = start + k;
       return h("tr", { class: "ennu-matrix-row" },
         h("th", { class: "ennu-matrix-image", scope: "row" },
-          h("button", { class: "ennu-matrix-preview", title: "Groß ansehen und zuordnen",
+          h("button", { class: "ennu-matrix-preview", title: T("View large and assign", "Groß ansehen und zuordnen"),
             onclick: function () { openSpotlight({ mode: "classify", items: items, index: idx, onClose: render }); } },
             h("img", { src: i.thumb, loading: "lazy", referrerpolicy: "no-referrer", alt: "" }),
             h("span", null, kindIcon(i) + " #" + i.num,
@@ -1396,46 +1436,48 @@
     section.appendChild(h("div", { class: "ennu-matrix-wrap" }, table));
     if (pages > 1) {
       section.appendChild(h("div", { class: "ennu-pagination" },
-        h("button", { class: "btn btn-secondary", disabled: S.matrixPage === 0, onclick: function () { S.matrixPage -= 1; render(); } }, "‹ Zurück"),
-        h("div", { class: "ennu-page-status", text: "Dateien " + (start + 1) + "-" + (start + slice.length) + " von " + items.length }),
-        h("button", { class: "btn btn-secondary", disabled: S.matrixPage >= pages - 1, onclick: function () { S.matrixPage += 1; render(); } }, "Weiter ›")));
+        h("button", { class: "btn btn-secondary", disabled: S.matrixPage === 0, onclick: function () { S.matrixPage -= 1; render(); } }, T("‹ Back", "‹ Zurück")),
+        h("div", { class: "ennu-page-status", text: T("Files ", "Dateien ") + (start + 1) + "-" + (start + slice.length) + T(" of ", " von ") + items.length }),
+        h("button", { class: "btn btn-secondary", disabled: S.matrixPage >= pages - 1, onclick: function () { S.matrixPage += 1; render(); } }, T("Next ›", "Weiter ›"))));
     }
   }
 
   function renderStepFinal(section, r, items) {
     var cols = classifyColumns();
     var images = items.filter(function (i) { return i.kind === "image"; }).length;
-    var target = S.env ? (S.env.imagePath || "?") + (images < items.length && S.env.videoPath !== S.env.imagePath ? " · Videos: " + S.env.videoPath : "") : "";
-    section.appendChild(stepHeading("Prüfen & importieren", "Nach dem Klick lädt ein Stash-Task die Dateien in voller Qualität, danach folgen Scan und Metadaten automatisch."));
+    var target = S.env ? (S.env.imagePath || "?") + (images < items.length && S.env.videoPath !== S.env.imagePath ? T(" · videos: ", " · Videos: ") + S.env.videoPath : "") : "";
+    section.appendChild(stepHeading(T("Review & import", "Prüfen & importieren"),
+      T("After the click a Stash task downloads the files in full quality; scan and metadata follow automatically.",
+        "Nach dem Klick lädt ein Stash-Task die Dateien in voller Qualität, danach folgen Scan und Metadaten automatisch.")));
     function card(label, value, extra) {
       return h("div", { class: "ennu-summary-card" }, h("div", { class: "ennu-eyebrow", text: label }), h("div", { class: "ennu-summary-value", text: value }), extra || null);
     }
     var skipped = r.tags.filter(function (t) { return t.action === "skip"; }).length +
       r.performers.filter(function (t) { return t.action === "skip"; }).length;
     section.appendChild(h("div", { class: "ennu-summary-grid" },
-      r.multi ? card("Galerien", plural(r.albums.length, "Album", "Alben"), h("small", { text: r.albums.map(function (a) { return a.title; }).join(" · ").slice(0, 160) }))
-        : card("Titel", r.title || "(ohne Titel)", r.date ? h("small", { text: r.date }) : null),
-      card("Dateien", plural(items.length, "Datei", "Dateien"), h("small", { text: images + " Bilder · " + (items.length - images) + " Videos" })),
-      card("Studio", !r.studio || r.studio.action === "skip" ? "-" : r.studio.per_album ? "Uploader je Album (" + r.studio.users.length + ")"
-        : r.studio.action === "use" ? r.studio.target || r.studio.name : r.studio.name + " (neu)"),
-      card("Ziel", target || "-", r.organized ? h("small", { text: "wird als organisiert markiert" }) : null)));
+      r.multi ? card(T("Galleries", "Galerien"), plural(r.albums.length, T("album", "Album"), T("albums", "Alben")), h("small", { text: r.albums.map(function (a) { return a.title; }).join(" · ").slice(0, 160) }))
+        : card(T("Title", "Titel"), r.title || T("(untitled)", "(ohne Titel)"), r.date ? h("small", { text: r.date }) : null),
+      card(T("Files", "Dateien"), plural(items.length, T("file", "Datei"), T("files", "Dateien")), h("small", { text: images + T(" images · ", " Bilder · ") + (items.length - images) + T(" videos", " Videos") })),
+      card("Studio", !r.studio || r.studio.action === "skip" ? "-" : r.studio.per_album ? T("Uploader per album (", "Uploader je Album (") + r.studio.users.length + ")"
+        : r.studio.action === "use" ? r.studio.target || r.studio.name : r.studio.name + T(" (new)", " (neu)")),
+      card(T("Target", "Ziel"), target || "-", r.organized ? h("small", { text: T("will be marked as organized", "wird als organisiert markiert") }) : null)));
     var list = h("div", { class: "ennu-final-list" });
-    if (!cols.length) list.appendChild(h("p", { class: "ennu-small ennu-muted", text: "Keine Performer oder Tags." }));
+    if (!cols.length) list.appendChild(h("p", { class: "ennu-small ennu-muted", text: T("No performers or tags.", "Keine Performer oder Tags.") }));
     cols.forEach(function (c) {
       var n = columnCount(c, items);
       var pct = items.length ? Math.round(n / items.length * 100) : 0;
       var entry = (c.kind === "performers" ? r.performers : r.tags).filter(function (e) { return e.name === c.name; })[0] || {};
       list.appendChild(h("div", { class: "ennu-final-row" },
         h("span", { class: "ennu-final-name", text: (c.kind === "performers" ? "👤 " : "#") + c.label }),
-        h("span", { class: "ennu-badge ennu-st-" + (entry.action === "create" ? "missing" : "exists"), text: entry.action === "create" ? "neu" : "vorhanden" }),
+        h("span", { class: "ennu-badge ennu-st-" + (entry.action === "create" ? "missing" : "exists"), text: entry.action === "create" ? T("new", "neu") : T("exists", "vorhanden") }),
         h("div", { class: "ennu-final-meter" }, h("div", { style: "width:" + pct + "%" })),
-        h("span", { class: "ennu-final-count" + (n < items.length ? " is-partial" : ""), text: n + " / " + items.length + " Dateien" })));
+        h("span", { class: "ennu-final-count" + (n < items.length ? " is-partial" : ""), text: n + " / " + items.length + T(" files", " Dateien") })));
     });
     section.appendChild(h("div", { class: "ennu-entity-section" },
-      h("div", { class: "ennu-entity-section-head" }, h("h4", { text: "Performer & Tags pro Datei" }),
-        h("button", { class: "btn btn-sm btn-secondary", onclick: function () { S.step = 2; render(); } }, "bearbeiten")),
+      h("div", { class: "ennu-entity-section-head" }, h("h4", { text: T("Performers & tags per file", "Performer & Tags pro Datei") }),
+        h("button", { class: "btn btn-sm btn-secondary", onclick: function () { S.step = 2; render(); } }, T("edit", "bearbeiten"))),
       list,
-      skipped ? h("p", { class: "ennu-small ennu-muted", text: plural(skipped, "Eintrag wird", "Einträge werden") + " ignoriert." }) : null));
+      skipped ? h("p", { class: "ennu-small ennu-muted", text: T(plural(skipped, "entry", "entries") + " will be ignored.", plural(skipped, "Eintrag wird", "Einträge werden") + " ignoriert.") }) : null));
   }
 
   function rememberUsed(r) {
@@ -1489,17 +1531,21 @@
       if (r.multi) { S.albumSel = {}; S.albumOrder = []; }
       S.tab = "queue";
       S.message = { kind: (res.errors && res.errors.length) ? "warn" : "ok",
-        text: res.files + " Datei(en)" + (res.entry_ids ? " aus " + plural(res.entry_ids.length, "Album", "Alben") : "") +
-          " eingereiht. Download läuft als Stash-Task (Job " + res.job_id + "), danach Scan und Metadaten." +
-          (res.errors && res.errors.length ? " Nicht eingereiht: " + res.errors.join("; ") : "") };
+        text: res.files + T(" file(s)", " Datei(en)") + (res.entry_ids ? T(" from ", " aus ") + plural(res.entry_ids.length, T("album", "Album"), T("albums", "Alben")) : "") +
+          T(" queued. The download runs as a Stash task (job ", " eingereiht. Download läuft als Stash-Task (Job ") + res.job_id +
+          T("), then scan and metadata.", "), danach Scan und Metadaten.") +
+          (res.errors && res.errors.length ? T(" Not queued: ", " Nicht eingereiht: ") + res.errors.join("; ") : "") };
       loadQueue();
       window.scrollTo(0, 0);
     });
   }
 
   // -------------------------------------------------------------- queue
-  var STATUS_DE = { pending: "wartet", downloading: "lädt", downloaded: "Scan & Metadaten", done: "fertig", failed: "Fehler" };
-  var QSTEPS = ["Wartet", "Download", "Scan & Metadaten", "Fertig"];
+  function STATUS_TEXT() {
+    return { pending: T("waiting", "wartet"), downloading: T("downloading", "lädt"), downloaded: T("scan & metadata", "Scan & Metadaten"),
+             done: T("done", "fertig"), failed: T("failed", "Fehler") };
+  }
+  function QSTEPS() { return [T("Waiting", "Wartet"), "Download", T("Scan & metadata", "Scan & Metadaten"), T("Done", "Fertig")]; }
   var QSTEP_INDEX = { pending: 0, downloading: 1, downloaded: 2, done: 3 };
 
   function isActive(list) {
@@ -1529,29 +1575,32 @@
     var now = Date.now() / 1000;
     if (e.status === "pending") {
       indeterminate = true;
-      line = "Wartet auf den Stash-Task …";
-      sub = "Stash führt Tasks nacheinander aus; läuft gerade ein Scan oder ein anderer Task, startet der Download danach.";
+      line = T("Waiting for the Stash task …", "Wartet auf den Stash-Task …");
+      sub = T("Stash runs tasks one after another; if a scan or another task is running, the download starts after it.",
+        "Stash führt Tasks nacheinander aus; läuft gerade ein Scan oder ein anderer Task, startet der Download danach.");
     } else if (e.status === "downloading") {
       if (p) {
         var filePart = p.size ? Math.min(p.bytes / p.size, 1) : 0;
         frac = (p.file + filePart) / Math.max(p.files, 1);
-        line = "Datei " + (p.file + 1) + " von " + p.files + (p.name ? " · " + p.name : "");
+        line = T("File ", "Datei ") + (p.file + 1) + T(" of ", " von ") + p.files + (p.name ? " · " + p.name : "");
         var bits = [];
-        if (p.size) bits.push(fmtBytes(p.bytes) + " von " + fmtBytes(p.size));
+        if (p.size) bits.push(fmtBytes(p.bytes) + T(" of ", " von ") + fmtBytes(p.size));
         else if (p.bytes) bits.push(fmtBytes(p.bytes));
         if (p.speed) bits.push(fmtBytes(p.speed) + "/s");
-        if (p.size && p.speed > 0) bits.push("noch ~" + fmtDuration((p.size - p.bytes) / p.speed) + (p.files > 1 ? " für diese Datei" : ""));
-        if (p.started) bits.push("läuft seit " + fmtDuration(now - p.started));
-        if (p.errors) bits.push(plural(p.errors, "Fehler", "Fehler"));
+        if (p.size && p.speed > 0) bits.push(T("~" + fmtDuration((p.size - p.bytes) / p.speed) + " left", "noch ~" + fmtDuration((p.size - p.bytes) / p.speed)) +
+          (p.files > 1 ? T(" for this file", " für diese Datei") : ""));
+        if (p.started) bits.push(T("running for ", "läuft seit ") + fmtDuration(now - p.started));
+        if (p.errors) bits.push(plural(p.errors, T("error", "Fehler"), T("errors", "Fehler")));
         sub = bits.join(" · ");
-        if (p.updated && now - p.updated > 30) sub += " · keine Rückmeldung seit " + fmtDuration(now - p.updated);
+        if (p.updated && now - p.updated > 30) sub += T(" · no update for ", " · keine Rückmeldung seit ") + fmtDuration(now - p.updated);
       } else {
         indeterminate = true;
-        line = "Download startet …";
+        line = T("Download starting …", "Download startet …");
       }
     } else if (e.status === "downloaded") {
       frac = 1; indeterminate = true;
-      line = "Download fertig - Stash scannt die Dateien, danach werden Metadaten gesetzt.";
+      line = T("Download done - Stash is scanning the files, then the metadata is set.",
+        "Download fertig - Stash scannt die Dateien, danach werden Metadaten gesetzt.");
       sub = e.message || "";
     }
     return h("div", { class: "ennu-progress-card" },
@@ -1559,12 +1608,12 @@
         h("div", null,
           h("div", { class: "ennu-eyebrow", text: (e.site === "nudostar" ? "NudoStar" : "erome") + " · Import #" + e.id }),
           h("h3", null, h("a", { href: e.source_url.split("#")[0], target: "_blank", rel: "noreferrer", text: e.title || e.source_url })),
-          h("small", { text: (e.lazy ? "?" : plural(e.files, "Datei", "Dateien")) + (e.excluded ? " · " + e.excluded + " mit eigener Zuordnung" : "") })),
-        h("button", { class: "ennu-icon-button", title: "Aus der Warteschlange entfernen", onclick: function () {
-          if (!confirm("Eintrag entfernen? Bereits geladene Dateien bleiben liegen.")) return;
+          h("small", { text: (e.lazy ? "?" : plural(e.files, T("file", "Datei"), T("files", "Dateien"))) + (e.excluded ? " · " + e.excluded + T(" with their own assignment", " mit eigener Zuordnung") : "") })),
+        h("button", { class: "ennu-icon-button", title: T("Remove from the queue", "Aus der Warteschlange entfernen"), onclick: function () {
+          if (!confirm(T("Remove this entry? Files already downloaded stay where they are.", "Eintrag entfernen? Bereits geladene Dateien bleiben liegen."))) return;
           guarded(async function () { await op({ mode: "queue_delete", id: e.id }); await loadQueue(); });
         } }, "×")),
-      h("div", { class: "ennu-steps" }, QSTEPS.map(function (s, idx) {
+      h("div", { class: "ennu-steps" }, QSTEPS().map(function (s, idx) {
         return h("div", { class: "ennu-step" + (idx < stepIdx ? " is-done" : idx === stepIdx ? " is-current" : "") },
           h("span", { class: "ennu-step-dot", text: idx < stepIdx ? "✓" : String(idx + 1) }), s);
       })),
@@ -1583,38 +1632,40 @@
     var failed = rest.filter(function (e) { return e.status === "failed"; }).length;
     body.appendChild(h("div", { class: "ennu-toolbar" },
       h("div", { class: "ennu-selection-count" }, h("span", { class: "ennu-selection-dot" + (active.length ? " is-live" : "") }),
-        active.length ? plural(active.length, "aktiver Import", "aktive Importe") : "Keine aktiven Importe"),
+        active.length ? plural(active.length, T("active import", "aktiver Import"), T("active imports", "aktive Importe")) : T("No active imports", "Keine aktiven Importe")),
       h("div", { class: "ennu-toolbar-actions" },
-        h("button", { class: "btn btn-secondary btn-sm", onclick: loadQueue }, "↻ Aktualisieren"),
-        h("button", { class: "btn btn-secondary btn-sm", title: "Wartende Einträge jetzt als Stash-Task starten", onclick: function () {
-          guarded(async function () { var r = await op({ mode: "start_queue" }); S.message = { kind: "ok", text: "Warteschlange gestartet (Job " + r.job_id + ")" }; await loadQueue(); });
-        } }, "▶ Wartende starten"),
+        h("button", { class: "btn btn-secondary btn-sm", onclick: loadQueue }, T("↻ Refresh", "↻ Aktualisieren")),
+        h("button", { class: "btn btn-secondary btn-sm", title: T("Start the waiting entries now as a Stash task", "Wartende Einträge jetzt als Stash-Task starten"), onclick: function () {
+          guarded(async function () { var r = await op({ mode: "start_queue" }); S.message = { kind: "ok", text: T("Queue started (job ", "Warteschlange gestartet (Job ") + r.job_id + ")" }; await loadQueue(); });
+        } }, T("▶ Start waiting", "▶ Wartende starten")),
         failed ? h("button", { class: "btn btn-secondary btn-sm", onclick: function () {
           guarded(async function () { await op({ mode: "queue_retry" }); await loadQueue(); });
-        } }, "↻ Fehlgeschlagene wiederholen (" + failed + ")") : null,
+        } }, T("↻ Retry failed (", "↻ Fehlgeschlagene wiederholen (") + failed + ")") : null,
         rest.length ? h("button", { class: "btn btn-secondary btn-sm", onclick: function () {
           guarded(async function () { await op({ mode: "queue_delete", statuses: ["done"] }); await loadQueue(); });
-        } }, "Fertige entfernen") : null)));
+        } }, T("Remove finished", "Fertige entfernen")) : null)));
     if (!q.length) {
-      body.appendChild(emptyState("⇣", "Warteschlange ist leer", "Importe erscheinen hier mit Live-Fortschritt, sobald du im Tab 'Durchsuchen & Importieren' etwas importierst.",
-        h("button", { class: "btn btn-primary", onclick: function () { switchTab("browse"); } }, "Zum Import")));
+      body.appendChild(emptyState("⇣", T("Queue is empty", "Warteschlange ist leer"),
+        T("Imports show up here with live progress as soon as you import something in the 'Browse & import' tab.",
+          "Importe erscheinen hier mit Live-Fortschritt, sobald du im Tab 'Durchsuchen & Importieren' etwas importierst."),
+        h("button", { class: "btn btn-primary", onclick: function () { switchTab("browse"); } }, T("Go to import", "Zum Import"))));
       return;
     }
     if (active.length) body.appendChild(h("div", { class: "ennu-progress-list" }, active.map(progressCard)));
     if (rest.length) {
-      body.appendChild(h("h3", { class: "ennu-subheading", text: "Verlauf" }));
+      body.appendChild(h("h3", { class: "ennu-subheading", text: T("History", "Verlauf") }));
       body.appendChild(h("div", { class: "ennu-history" }, rest.map(function (e) {
         return h("div", { class: "ennu-history-row ennu-history-" + e.status },
-          h("span", { class: "ennu-badge ennu-q-" + e.status, text: STATUS_DE[e.status] || e.status }),
+          h("span", { class: "ennu-badge ennu-q-" + e.status, text: STATUS_TEXT()[e.status] || e.status }),
           h("div", { class: "ennu-history-main" },
             h("a", { href: e.source_url.split("#")[0], target: "_blank", rel: "noreferrer", text: e.title || e.source_url }),
-            h("small", { text: (e.site === "nudostar" ? "NudoStar" : "erome") + " · " + (e.lazy ? "?" : plural(e.files, "Datei", "Dateien")) + (e.message ? " · " + e.message : "") })),
+            h("small", { text: (e.site === "nudostar" ? "NudoStar" : "erome") + " · " + (e.lazy ? "?" : plural(e.files, T("file", "Datei"), T("files", "Dateien"))) + (e.message ? " · " + e.message : "") })),
           h("small", { class: "ennu-history-time", text: fmtTime(e.updated_at) }),
           h("div", { class: "ennu-history-actions" },
-            e.status === "failed" ? h("button", { class: "ennu-icon-button", title: "Wiederholen", onclick: function () {
+            e.status === "failed" ? h("button", { class: "ennu-icon-button", title: T("Retry", "Wiederholen"), onclick: function () {
               guarded(async function () { await op({ mode: "queue_retry", id: e.id }); await loadQueue(); });
             } }, "↻") : null,
-            h("button", { class: "ennu-icon-button", title: "Entfernen", onclick: function () {
+            h("button", { class: "ennu-icon-button", title: T("Remove", "Entfernen"), onclick: function () {
               guarded(async function () { await op({ mode: "queue_delete", id: e.id }); await loadQueue(); });
             } }, "×")));
       })));
@@ -1640,19 +1691,22 @@
     var withNew = all.filter(function (e) { return e.new_count > 0; }).length;
     var site = h("select", { class: "form-control ennu-select" },
       h("option", { value: "nudostar", text: "NudoStar Model" }), h("option", { value: "erome", text: "erome User / Album" }));
-    var key = h("input", { class: "form-control", placeholder: "Name, Slug oder URL" });
-    var folder = h("input", { class: "form-control", placeholder: "Unterordner (optional)" });
+    var key = h("input", { class: "form-control", placeholder: T("Name, slug or URL", "Name, Slug oder URL") });
+    var folder = h("input", { class: "form-control", placeholder: T("Subfolder (optional)", "Unterordner (optional)") });
     body.appendChild(h("div", { class: "ennu-panel" },
       h("div", { class: "ennu-panel-head" },
-        h("div", null, h("div", { class: "ennu-eyebrow", text: "Meine Liste" }),
-          h("h3", { text: all.length + " Einträge" + (withNew ? " · " + withNew + " mit neuen Inhalten" : "") }),
-          h("small", { text: "Name anklicken → Vorschau öffnen, auswählen, Metadaten prüfen, importieren. Hier wird nichts automatisch heruntergeladen." })),
+        h("div", null, h("div", { class: "ennu-eyebrow", text: T("My list", "Meine Liste") }),
+          h("h3", { text: all.length + T(" entries", " Einträge") + (withNew ? " · " + withNew + T(" with new content", " mit neuen Inhalten") : "") }),
+          h("small", { text: T("Click a name → open the preview, select, review metadata, import. Nothing is downloaded automatically here.",
+            "Name anklicken → Vorschau öffnen, auswählen, Metadaten prüfen, importieren. Hier wird nichts automatisch heruntergeladen.") })),
         h("div", { class: "ennu-toolbar-actions" },
-          h("button", { class: "btn btn-secondary", title: "Zählt pro Eintrag Bilder/Alben und wie viele davon schon importiert sind. Lädt nichts herunter.",
+          h("button", { class: "btn btn-secondary", title: T("Counts the images/albums of every entry and how many of them are already imported. Downloads nothing.",
+                   "Zählt pro Eintrag Bilder/Alben und wie viele davon schon importiert sind. Lädt nichts herunter."),
             onclick: function () {
-              guarded(async function () { var r = await op({ mode: "watch_run" }); S.message = { kind: "ok", text: "Zählen läuft als Stash-Task (Job " + r.job_id + "). Danach 'Aktualisieren' klicken." }; });
-            } }, "Σ Zahlen aktualisieren"),
-          h("button", { class: "btn btn-secondary", onclick: loadWatch }, "↻ Aktualisieren"))),
+              guarded(async function () { var r = await op({ mode: "watch_run" }); S.message = { kind: "ok", text: T("Counting runs as a Stash task (job ", "Zählen läuft als Stash-Task (Job ") + r.job_id +
+                T("). Then click 'Refresh'.", "). Danach 'Aktualisieren' klicken.") }; });
+            } }, T("Σ Update counts", "Σ Zahlen aktualisieren")),
+          h("button", { class: "btn btn-secondary", onclick: loadWatch }, T("↻ Refresh", "↻ Aktualisieren")))),
       h("div", { class: "ennu-form-row" }, site, key, folder,
         h("button", { class: "btn btn-primary", onclick: function () {
           if (!key.value.trim()) return;
@@ -1660,10 +1714,12 @@
             await op({ mode: "watch_add", site: site.value, key: key.value.trim(), folder: folder.value.trim() || null });
             key.value = ""; folder.value = ""; await loadWatch();
           });
-        } }, "+ Hinzufügen"))));
+        } }, T("+ Add", "+ Hinzufügen")))));
 
     if (!all.length) {
-      body.appendChild(emptyState("★", "Liste ist leer", "Tipp: Tab 'Migration & Einstellungen' → alte accounts_v2.db oder Firefox-Lesezeichen hochladen."));
+      body.appendChild(emptyState("★", T("List is empty", "Liste ist leer"),
+        T("Tip: tab 'Migration & settings' → upload an old accounts_v2.db or Firefox bookmarks.",
+          "Tipp: Tab 'Migration & Einstellungen' → alte accounts_v2.db oder Firefox-Lesezeichen hochladen.")));
       return;
     }
     var filterText = (S.watchFilter || "").toLowerCase();
@@ -1675,24 +1731,24 @@
     });
     if (S.watchSort === "new") w.sort(function (a, b) { return (b.new_count || 0) - (a.new_count || 0); });
     else if (S.watchSort === "checked") w.sort(function (a, b) { return (b.last_checked || 0) - (a.last_checked || 0); });
-    var filter = h("input", { class: "ennu-search-input", placeholder: "In der Liste suchen … (Enter)", value: S.watchFilter || "",
+    var filter = h("input", { class: "ennu-search-input", placeholder: T("Search the list … (Enter)", "In der Liste suchen … (Enter)"), value: S.watchFilter || "",
       onkeydown: function (ev) { if (ev.key === "Enter") { S.watchFilter = filter.value; render(); } } });
     var siteSel = h("select", { class: "form-control ennu-select", onchange: function () { S.watchSite = siteSel.value; render(); } },
-      h("option", { value: "", text: "alle Seiten" }), Object.keys(SITE_LABEL).map(function (k) { return h("option", { value: k, text: SITE_LABEL[k] }); }));
+      h("option", { value: "", text: T("all sites", "alle Seiten") }), Object.keys(SITE_LABEL).map(function (k) { return h("option", { value: k, text: SITE_LABEL[k] }); }));
     siteSel.value = siteFilter;
     var sortSel = h("select", { class: "form-control ennu-select", onchange: function () { S.watchSort = sortSel.value; render(); } },
-      h("option", { value: "", text: "Sortierung: Name" }), h("option", { value: "new", text: "Sortierung: meiste neue" }),
-      h("option", { value: "checked", text: "Sortierung: zuletzt gezählt" }));
+      h("option", { value: "", text: T("Sort: name", "Sortierung: Name") }), h("option", { value: "new", text: T("Sort: most new", "Sortierung: meiste neue") }),
+      h("option", { value: "checked", text: T("Sort: last counted", "Sortierung: zuletzt gezählt") }));
     sortSel.value = S.watchSort || "";
     body.appendChild(h("div", { class: "ennu-toolbar" },
       h("div", { class: "ennu-search-shell ennu-search-shell-sm" }, h("span", { class: "ennu-search-icon", text: "⌕" }), filter),
       siteSel, sortSel,
       h("label", { class: "ennu-filter" + (S.watchOnlyNew ? " is-active" : "") },
-        h("input", { type: "checkbox", checked: !!S.watchOnlyNew, onchange: function (ev) { S.watchOnlyNew = ev.target.checked; render(); } }), " nur mit neuen"),
-      h("span", { class: "ennu-small ennu-muted", text: (w.length !== all.length ? w.length + " passend" : "") + (w.length > 300 ? " (300 angezeigt)" : "") })));
+        h("input", { type: "checkbox", checked: !!S.watchOnlyNew, onchange: function (ev) { S.watchOnlyNew = ev.target.checked; render(); } }), T(" only with new", " nur mit neuen")),
+      h("span", { class: "ennu-small ennu-muted", text: (w.length !== all.length ? w.length + T(" matching", " passend") : "") + (w.length > 300 ? T(" (showing 300)", " (300 angezeigt)") : "") })));
     w = w.slice(0, 300);
     body.appendChild(h("div", { class: "ennu-table-card" }, h("table", { class: "table table-sm ennu-table" },
-      h("thead", null, h("tr", null, ["Aktiv", "Art", "Name", "Ordner", "Importiert", "Neu", "Gezählt", ""].map(function (t) { return h("th", { text: t }); }))),
+      h("thead", null, h("tr", null, [T("Active", "Aktiv"), T("Type", "Art"), "Name", T("Folder", "Ordner"), T("Imported", "Importiert"), T("New", "Neu"), T("Counted", "Gezählt"), ""].map(function (t) { return h("th", { text: t }); }))),
       h("tbody", null, w.map(function (e) {
         var url = entryUrl(e);
         var counted = e.total_count !== null && e.total_count !== undefined;
@@ -1703,19 +1759,19 @@
           h("td", null, h("span", { class: "ennu-chip", text: SITE_LABEL[e.site] || e.site })),
           h("td", null, h("a", { href: "#", class: "ennu-strong-link", onclick: function (ev) { ev.preventDefault(); S.tab = "browse"; openInput(url); }, text: e.label || e.key }),
             " ", h("a", { class: "ennu-ext", href: url, target: "_blank", rel: "noreferrer", text: "↗" }),
-            e.site === "nudostar" && e.last_num ? h("div", { class: "ennu-small ennu-muted", text: "alter Scraper: bis #" + e.last_num }) : null),
+            e.site === "nudostar" && e.last_num ? h("div", { class: "ennu-small ennu-muted", text: T("old scraper: up to #", "alter Scraper: bis #") + e.last_num }) : null),
           h("td", { class: "ennu-small", text: e.site === "nudostar" ? e.folder : "" }),
           h("td", { text: counted ? e.imported_count + " / " + e.total_count : "-" }),
-          h("td", null, (e.last_result || "").indexOf("Fehler") === 0
-            ? h("span", { class: "ennu-badge ennu-q-failed", title: e.last_result, text: "Fehler" })
+          h("td", null, /^(Error|Fehler):/.test(e.last_result || "")
+            ? h("span", { class: "ennu-badge ennu-q-failed", title: e.last_result, text: T("Error", "Fehler") })
             : counted ? h("span", { class: "ennu-badge " + (e.new_count ? "ennu-st-missing" : "ennu-ok"), text: String(e.new_count) }) : "?"),
           h("td", { class: "ennu-small", title: e.last_result || "", text: fmtTime(e.last_checked) }),
           h("td", { class: "ennu-nowrap" },
-            h("button", { class: "ennu-icon-button", title: "jetzt zählen (lädt nichts herunter)", onclick: function () {
+            h("button", { class: "ennu-icon-button", title: T("count now (downloads nothing)", "jetzt zählen (lädt nichts herunter)"), onclick: function () {
               guarded(async function () { var r = await op({ mode: "watch_check_now", only: [{ site: e.site, key: e.key }] }); await loadWatch(); S.message = { kind: "ok", text: (e.label || e.key) + ": " + ((r.results[0] || {}).result || "") }; });
             } }, "↻"),
-            h("button", { class: "ennu-icon-button", title: "entfernen", onclick: function () {
-              if (!confirm((e.label || e.key) + " aus der Liste entfernen?")) return;
+            h("button", { class: "ennu-icon-button", title: T("remove", "entfernen"), onclick: function () {
+              if (!confirm(T("Remove " + (e.label || e.key) + " from the list?", (e.label || e.key) + " aus der Liste entfernen?"))) return;
               guarded(async function () { await op({ mode: "watch_remove", site: e.site, key: e.key }); await loadWatch(); });
             } }, "×")));
       })))));
@@ -1735,23 +1791,27 @@
     var panel = h("div", { class: "ennu-panel" },
       h("div", { class: "ennu-panel-head" }, h("div", null,
         h("div", { class: "ennu-eyebrow", text: "Migration" }),
-        h("h3", { text: "Alte Daten übernehmen" }),
-        h("small", { html:
+        h("h3", { text: T("Import old data", "Alte Daten übernehmen") }),
+        h("small", { html: T(
+          "Supported: <b>accounts_v2.db</b> / accounts.db (old NudoStar scraper), Firefox bookmark export " +
+          "(<i>Manage bookmarks → Import and Backup → Export bookmarks to HTML</i> or <i>Backup…</i> as .json), " +
+          "Firefox <b>places.sqlite</b> (copy it while Firefox is closed) or a text file with URLs.",
           "Unterstützt: <b>accounts_v2.db</b> / accounts.db (alter NudoStar-Scraper), Firefox-Lesezeichen-Export " +
           "(<i>Lesezeichen verwalten → Importieren und Sichern → Lesezeichen nach HTML exportieren</i> oder <i>Sichern…</i> als .json), " +
-          "Firefox <b>places.sqlite</b> (bei geschlossenem Firefox kopieren) oder eine Textdatei mit URLs." }))),
+          "Firefox <b>places.sqlite</b> (bei geschlossenem Firefox kopieren) oder eine Textdatei mit URLs.") }))),
       h("div", { class: "ennu-form-row" }, file,
         h("button", { class: "btn btn-primary", onclick: function () {
           var f = file.files && file.files[0];
           if (!f) return;
-          if (f.size > 40 * 1024 * 1024) { setMessage("error", "Datei zu groß (>40 MB). Bitte den Lesezeichen-Export statt places.sqlite verwenden."); return; }
+          if (f.size > 40 * 1024 * 1024) { setMessage("error", T("File too large (>40 MB). Please use the bookmark export instead of places.sqlite.",
+            "Datei zu groß (>40 MB). Bitte den Lesezeichen-Export statt places.sqlite verwenden.")); return; }
           var reader = new FileReader();
           reader.onload = function () {
             var b64 = String(reader.result).split(",")[1] || "";
             guarded(async function () { S.migration = await op({ mode: "migrate_analyze", filename: f.name, data: b64 }); });
           };
           reader.readAsDataURL(f);
-        } }, "Analysieren")));
+        } }, T("Analyze", "Analysieren"))));
     body.appendChild(panel);
 
     var m = S.migration;
@@ -1764,55 +1824,59 @@
       var fromDb = m.nudostar.filter(function (n) { return n.source === "accounts-db"; }).length;
       panel.appendChild(h("div", { class: "ennu-migration" },
         h("div", { class: "ennu-facts" },
-          h("span", { class: "ennu-chip", text: "Erkannt: " + m.kind }),
-          h("span", { class: "ennu-chip ennu-chip-accent", text: m.nudostar.length + " NudoStar-Models (" + fromDb + " aus DB)" }),
-          h("span", { class: "ennu-chip", text: m.erome_users.length + " erome-User" }),
-          h("span", { class: "ennu-chip", text: m.erome_albums.length + " erome-Alben" })),
-        h("details", null, h("summary", { text: "Liste anzeigen" }),
+          h("span", { class: "ennu-chip", text: T("Detected: ", "Erkannt: ") + m.kind }),
+          h("span", { class: "ennu-chip ennu-chip-accent", text: m.nudostar.length + T(" NudoStar models (", " NudoStar-Models (") + fromDb + T(" from DB)", " aus DB)") }),
+          h("span", { class: "ennu-chip", text: m.erome_users.length + T(" erome users", " erome-User") }),
+          h("span", { class: "ennu-chip", text: m.erome_albums.length + T(" erome albums", " erome-Alben") })),
+        h("details", null, h("summary", { text: T("Show list", "Liste anzeigen") }),
           h("div", { class: "ennu-small ennu-list" },
-            m.nudostar.length > 500 ? h("div", { text: "(nur die ersten 500 NudoStar-Einträge angezeigt)" }) : null,
-            m.nudostar.slice(0, 500).map(function (n) { return h("div", { text: "nudostar: " + n.slug + (n.folder !== n.slug ? " → " + n.folder : "") + (n.num ? " (bis #" + n.num + ")" : "") }); }),
+            m.nudostar.length > 500 ? h("div", { text: T("(showing only the first 500 NudoStar entries)", "(nur die ersten 500 NudoStar-Einträge angezeigt)") }) : null,
+            m.nudostar.slice(0, 500).map(function (n) { return h("div", { text: "nudostar: " + n.slug + (n.folder !== n.slug ? " → " + n.folder : "") + (n.num ? T(" (up to #", " (bis #") + n.num + ")" : "") }); }),
             m.erome_users.map(function (u) { return h("div", { text: "erome user: " + u }); }),
             m.erome_albums.map(function (a) { return h("div", { text: "erome album: " + a }); }))),
-        h("p", { class: "ennu-small ennu-muted", text: "Es wird nur in deine Liste übernommen - heruntergeladen wird nichts. NudoStar: alle Bilder, die noch nicht in Stash importiert sind, gelten als neu (also ab #1); der Stand des alten Scrapers wird nur als Info gespeichert." }),
+        h("p", { class: "ennu-small ennu-muted", text: T("It is only added to your list - nothing is downloaded. NudoStar: every image not yet imported into Stash counts as new (i.e. from #1); the old scraper's position is only stored as information.",
+          "Es wird nur in deine Liste übernommen - heruntergeladen wird nichts. NudoStar: alle Bilder, die noch nicht in Stash importiert sind, gelten als neu (also ab #1); der Stand des alten Scrapers wird nur als Info gespeichert.") }),
         h("div", { class: "ennu-option-grid" },
-          cb("watchModels", "NudoStar-Models in meine Liste"),
-          cb("watchUsers", "erome-User in meine Liste"),
-          cb("albums", "erome-Alben in meine Liste"),
-          cb("onlyNew", "erome-User: vorhandene Alben als bekannt markieren (nur künftige zählen als neu)")),
+          cb("watchModels", T("NudoStar models to my list", "NudoStar-Models in meine Liste")),
+          cb("watchUsers", T("erome users to my list", "erome-User in meine Liste")),
+          cb("albums", T("erome albums to my list", "erome-Alben in meine Liste")),
+          cb("onlyNew", T("erome users: mark existing albums as known (only future ones count as new)",
+            "erome-User: vorhandene Alben als bekannt markieren (nur künftige zählen als neu)"))),
         h("button", { class: "btn btn-primary", onclick: function () {
           guarded(async function () {
             var st = await op({ mode: "migrate_apply", options: opts });
             S.migration = null;
-            S.message = { kind: "ok", text: "Übernommen: " + st.nudostar_added + " Models neu, " + st.nudostar_updated + " aktualisiert, " +
-              st.erome_users_added + " erome-User, " + st.erome_albums_added + " erome-Alben, " + st.skipped + " schon vorhanden. Weiter im Tab 'Meine Liste'." };
+            S.message = { kind: "ok", text: T("Added: ", "Übernommen: ") + st.nudostar_added + T(" new models, ", " Models neu, ") + st.nudostar_updated + T(" updated, ", " aktualisiert, ") +
+              st.erome_users_added + T(" erome users, ", " erome-User, ") + st.erome_albums_added + T(" erome albums, ", " erome-Alben, ") + st.skipped +
+              T(" already there. Continue in the 'My list' tab.", " schon vorhanden. Weiter im Tab 'Meine Liste'.") };
           });
-        } }, "Übernehmen")));
+        } }, T("Apply", "Übernehmen"))));
     }
 
     var env = S.env;
     if (env) {
       body.appendChild(h("div", { class: "ennu-panel" },
-        h("div", { class: "ennu-panel-head" }, h("div", null, h("div", { class: "ennu-eyebrow", text: "Status" }), h("h3", { text: "Einstellungen & Daten" }),
-          h("small", { text: "Ändern unter Einstellungen → Plugins → Erome & NudoStar Importer." }))),
+        h("div", { class: "ennu-panel-head" }, h("div", null, h("div", { class: "ennu-eyebrow", text: "Status" }), h("h3", { text: T("Settings & data", "Einstellungen & Daten") }),
+          h("small", { text: T("Change them under Settings → Plugins → Erome & NudoStar Importer.", "Ändern unter Einstellungen → Plugins → Erome & NudoStar Importer.") }))),
         h("div", { class: "ennu-kv-grid" },
-          [["Version", env.version], ["Bilder-Ordner", env.imagePath || "(nicht gesetzt)"], ["Video-Ordner", env.videoPath || "(nicht gesetzt)"],
-           ["erome-Uploader als", env.uploaderAs], ["Import-Markierungs-Tag", env.markerTag || "(keiner)"],
-           ["Unbekannte Tags automatisch anlegen (nur Massen-Download-Task)", env.autoCreateTags ? "ja" : "nein"],
-           ["erome-Videos überspringen", env.skipVideos ? "ja" : "nein"],
-           ["Daten-Ordner", env.dataDir], ["Importierte Dateien", env.history], ["Meine Liste", env.watchlist],
-           ["Warteschlange", Object.keys(env.queue || {}).map(function (k) { return (STATUS_DE[k] || k) + ": " + env.queue[k]; }).join(", ") || "leer"]].map(function (kv) {
+          [["Version", env.version], [T("Image folder", "Bilder-Ordner"), env.imagePath || T("(not set)", "(nicht gesetzt)")], [T("Video folder", "Video-Ordner"), env.videoPath || T("(not set)", "(nicht gesetzt)")],
+           [T("erome uploader as", "erome-Uploader als"), env.uploaderAs], [T("Import marker tag", "Import-Markierungs-Tag"), env.markerTag || T("(none)", "(keiner)")],
+           [T("Auto-create unknown tags (bulk download task only)", "Unbekannte Tags automatisch anlegen (nur Massen-Download-Task)"), env.autoCreateTags ? T("yes", "ja") : T("no", "nein")],
+           [T("Skip erome videos", "erome-Videos überspringen"), env.skipVideos ? T("yes", "ja") : T("no", "nein")],
+           [T("Data folder", "Daten-Ordner"), env.dataDir], [T("Imported files", "Importierte Dateien"), env.history], [T("My list", "Meine Liste"), env.watchlist],
+           [T("Queue", "Warteschlange"), Object.keys(env.queue || {}).map(function (k) { return (STATUS_TEXT()[k] || k) + ": " + env.queue[k]; }).join(", ") || T("empty", "leer")]].map(function (kv) {
             return h("div", { class: "ennu-kv" }, h("small", { text: kv[0] }), h("strong", { text: String(kv[1]) }));
           }))));
     }
     var maps = S.mappings || [];
     body.appendChild(h("div", { class: "ennu-panel" },
-      h("div", { class: "ennu-panel-head" }, h("div", null, h("div", { class: "ennu-eyebrow", text: "Mappings" }), h("h3", { text: "Gespeicherte Zuordnungen (" + maps.length + ")" }))),
-      !maps.length ? h("p", { class: "ennu-small ennu-muted", text: "Noch keine. Mappings entstehen in der Metadaten-Prüfung (\"in Stash suchen und mappen\" oder \"immer ignorieren\")." })
+      h("div", { class: "ennu-panel-head" }, h("div", null, h("div", { class: "ennu-eyebrow", text: "Mappings" }), h("h3", { text: T("Saved mappings (", "Gespeicherte Zuordnungen (") + maps.length + ")" }))),
+      !maps.length ? h("p", { class: "ennu-small ennu-muted", text: T("None yet. Mappings come from the metadata review (\"map to a Stash entry\" or \"always ignore\").",
+        "Noch keine. Mappings entstehen in der Metadaten-Prüfung (\"in Stash suchen und mappen\" oder \"immer ignorieren\").") })
         : h("div", { class: "ennu-table-card" }, h("table", { class: "table table-sm ennu-table" }, h("tbody", null, maps.map(function (mp) {
           return h("tr", null, h("td", null, h("span", { class: "ennu-chip", text: mp.kind })), h("td", { text: mp.source }),
-            h("td", { text: mp.ignore ? "ignorieren" : "→ " + mp.target_name }),
-            h("td", { class: "ennu-nowrap" }, h("button", { class: "ennu-icon-button", title: "Mapping löschen", onclick: function () {
+            h("td", { text: mp.ignore ? T("ignore", "ignorieren") : "→ " + mp.target_name }),
+            h("td", { class: "ennu-nowrap" }, h("button", { class: "ennu-icon-button", title: T("Delete mapping", "Mapping löschen"), onclick: function () {
               guarded(async function () { await op({ mode: "mapping_delete", kind: mp.kind, source: mp.source }); await loadMappings(); });
             } }, "×")));
         }))))));
@@ -1822,8 +1886,9 @@
   function mount(el) {
     root = el;
     render();
+    loadLanguage();
     op({ mode: "env" }).then(function (env) { S.env = env; render(); })
-      .catch(function (e) { S.message = { kind: "error", text: "Plugin-Backend nicht erreichbar: " + e.message }; render(); });
+      .catch(function (e) { S.message = { kind: "error", text: T("Plugin backend not reachable: ", "Plugin-Backend nicht erreichbar: ") + e.message }; render(); });
     // queue state for the "import running" badge in the header
     if (S.tab !== "queue") op({ mode: "queue_list" }).then(function (q) { S.queue = q; render(); }).catch(function () { /* badge only */ });
     onTab();

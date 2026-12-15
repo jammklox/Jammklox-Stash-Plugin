@@ -46,24 +46,32 @@ Tasks page: Check watchlist (count only), Download new watchlist content (option
 | `sites/base.py` | HTTP client (delay, retries) and `SiteError` |
 | `sites/erome.py`, `sites/nudostar.py` | HTML parsers. **These break first when a site changes its markup** |
 | `plog.py` | Stash log and progress protocol on stderr |
+| `i18n.py` | message language: `tr(en, de)`. `main` sets it from Stash's interface language (`stash_api.environment()` reads `configuration.interface.language`) |
 | `ui/importer.js`, `ui/importer.css` | plain-JS UI in the look of stash-ppics: card grid, spotlight viewer (`openSpotlight`, modes `select` / `classify`), selection drawer, 4-step review wizard, progress cards |
+
+### Languages (0.5.0)
+
+- English, or German when Stash's interface language starts with `de`. Both sides read the language from Stash's own setting, nothing to configure in the plugin.
+- UI: every visible text is `T("English", "Deutsch")`. `loadLanguage()` asks `/graphql` on every mount and re-renders if the language changed; the last value is cached in localStorage (`ennu-lang`) so the first render is already right. Lists that hold labels (`TABS`, `FILTERS`, `STEPS`, `STATUS_LABEL`, `STATUS_TEXT`, `QSTEPS`) are functions, so they follow a language change.
+- Python: messages returned to the UI or stored in the queue/list use `tr(en, de)`. Stored messages keep the language they were written in. Log lines are English only.
+- Adding a language means extending `T()` / `tr()` with a third text, or switching both to a lookup table.
 
 ### Per-file metadata (0.3.0)
 
-- The review wizard's step "Pro Datei" (and the spotlight in `classify` mode) lets the user untick performers/tags per file.
+- The review wizard's step "Per file" (and the spotlight in `classify` mode) lets the user untick performers/tags per file.
 - `enqueue` sends `exclude = {item_key: {"performers": [names], "tags": [names]}}`; `build_payload` keeps it (`clean_exclude`, only selected items).
 - `finalize_entry` resolves every name to a Stash id once and gives each image/scene "all minus its exclusions" (`file_ids`). The gallery always gets everything; studio and the marker tag are never excluded.
 
 ### Several erome albums at once (0.4.0)
 
-- In an erome listing (user, search, explore) the ✓ on a card marks the album; the selection (`S.albumSel`, `S.albumOrder`) survives paging within the same listing. "Weiter: Dateien auswählen" calls `preview_many` (`importer.preview_albums`): it loads every album, tags each item with `album_id` / `album_title` and returns `type: "multi"` with one draft per album plus `failed` for albums that could not be loaded.
-- The gallery grid shows one group head per album (Alle / Nur neue / Keine). The review merges the drafts (`multiDraft`): entities remember their source albums, and files of other albums start excluded for album-specific tags/performers (shown as "aus n von m Alben").
-- With more than one uploader the studio becomes `{per_album: true}` ("Uploader je Album"): `main._enqueue_entry` resolves it per album to the uploader's studio. `remember_mappings` skips it.
+- In an erome listing (user, search, explore) the ✓ on a card marks the album; the selection (`S.albumSel`, `S.albumOrder`) survives paging within the same listing. "Next: select files" calls `preview_many` (`importer.preview_albums`): it loads every album, tags each item with `album_id` / `album_title` and returns `type: "multi"` with one draft per album plus `failed` for albums that could not be loaded.
+- The gallery grid shows one group head per album (All / Only new / None). The review merges the drafts (`multiDraft`): entities remember their source albums, and files of other albums start excluded for album-specific tags/performers (shown as "from n of m albums").
+- With more than one uploader the studio becomes `{per_album: true}` ("Uploader per album"): `main._enqueue_entry` resolves it per album to the uploader's studio. `remember_mappings` skips it.
 - Submit uses `enqueue_many`: one queue entry (= one gallery) per album, each with only the entities that apply to its files (`multiPayload`), and one "Process import queue" task for all of them.
 
 ### Entity picker (0.4.0)
 
-- Every place to add or map a performer, studio or tag is an `entityPicker`: empty focus shows "Zuletzt verwendet" (localStorage `ennu-recent-<kind>`) and "Häufig in Stash" (top by scene + image count); typing searches names and aliases, ranks exact > prefix > usage, and offers "„x“ neu anlegen". Keys: ↑ ↓ Enter Esc.
+- Every place to add or map a performer, studio or tag is an `entityPicker`: empty focus shows "Recently used" (localStorage `ennu-recent-<kind>`) and "Often used in Stash" (top by scene + image count); typing searches names and aliases, ranks exact > prefix > usage, and offers "Create “x”". Keys: ↑ ↓ Enter Esc.
 - The picker queries Stash's `/graphql` directly from the browser (`findEntities`), not through a plugin operation: that would start Python for each keystroke.
 
 ### Download progress (0.3.0)

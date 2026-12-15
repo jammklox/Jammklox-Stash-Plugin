@@ -14,13 +14,14 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import importer  # noqa: E402
 import migrate  # noqa: E402
+import i18n  # noqa: E402
 import plog  # noqa: E402
 import watchlist  # noqa: E402
 from sites import SiteError, erome, nudostar  # noqa: E402
 from stash_api import Stash, StashError  # noqa: E402
 from store import Store, default_data_dir  # noqa: E402
 
-VERSION = "0.4.0"
+VERSION = "0.5.0"
 CHECK_TASK = "Check watchlist"
 
 
@@ -48,7 +49,7 @@ def _enqueue_entry(stash, store, config, client, site, key, selected, reviewed,
         info = erome.fetch_album(client, key)
     items = _items_for(config, site, info, selected)
     if not items:
-        raise ValueError("Keine Dateien ausgewählt.")
+        raise ValueError(i18n.tr("No files selected.", "Keine Dateien ausgewählt."))
     reviewed = dict(reviewed)
     studio = reviewed.get("studio")
     if studio and studio.get("per_album"):
@@ -124,14 +125,14 @@ def handle(mode, args, stash, store, config, data_dir):
                 errors.append("%s: %s" % (a.get("key"), exc))
                 plog.warning("Album %s: %s" % (a.get("key"), exc))
         if not ids:
-            raise ValueError("Nichts eingereiht. " + "; ".join(errors[:3]))
+            raise ValueError(i18n.tr("Nothing queued. ", "Nichts eingereiht. ") + "; ".join(errors[:3]))
         job = stash.run_task(importer.PROCESS_TASK, {"mode": "process", "ids": ",".join(ids)})
         return {"entry_ids": ids, "job_id": job, "files": files, "errors": errors}
 
     if mode == "start_queue":
         ids = [str(r["id"]) for r in store.queue_entries(["pending", "downloading"], 10000)]
         if not ids:
-            raise ValueError("Keine wartenden Einträge.")
+            raise ValueError(i18n.tr("No waiting entries.", "Keine wartenden Einträge."))
         return {"job_id": stash.run_task(importer.PROCESS_TASK,
                                          {"mode": "process", "ids": ",".join(ids)})}
 
@@ -181,7 +182,7 @@ def handle(mode, args, stash, store, config, data_dir):
             elif parsed and parsed["type"] == "album":
                 site, key = watchlist.ALBUM_SITE, parsed["id"]
         if not key:
-            raise ValueError("Leerer Name")
+            raise ValueError(i18n.tr("Empty name", "Leerer Name"))
         status = store.watch_upsert(site, key, label=args.get("label") or key,
                                     folder=args.get("folder") or key,
                                     last_num=args.get("lastNum"),
@@ -258,6 +259,7 @@ def main():
     try:
         stash = Stash(data.get("server_connection") or {})
         env = stash.environment()
+        i18n.set_language(env.get("language"))
         config = importer.Config(env)
         data_dir = (env["settings"].get("dataPath") or "").strip() or \
             default_data_dir(stash.config_dir, stash.plugin_dir)

@@ -15,6 +15,7 @@ import sqlite3
 import tempfile
 
 import watchlist
+from i18n import tr
 from sites import erome, nudostar
 
 URL_RE = re.compile(r"https?://[^\s\"'<>\\]+", re.I)
@@ -46,7 +47,8 @@ def _from_sqlite(path, result):
             cols = [r[1] for r in db.execute("PRAGMA table_info(accounts)")]
             acc_col = "acc" if "acc" in cols else ("account" if "account" in cols else None)
             if not acc_col:
-                raise ValueError("Tabelle 'accounts' ohne Spalte acc/account")
+                raise ValueError(tr("Table 'accounts' has no column acc/account",
+                                    "Tabelle 'accounts' ohne Spalte acc/account"))
             folder_col = "folder" if "folder" in cols else acc_col
             num_col = "num" if "num" in cols else None
             new_col = "newnum" if "newnum" in cols else None
@@ -120,7 +122,8 @@ def apply(store, data_dir, options):
     """
     path = os.path.join(data_dir, "migration_preview.json")
     if not os.path.exists(path):
-        raise ValueError("Keine Vorschau vorhanden - Datei bitte erneut hochladen.")
+        raise ValueError(tr("No preview available - please upload the file again.",
+                            "Keine Vorschau vorhanden - Datei bitte erneut hochladen."))
     with open(path, encoding="utf-8") as fh:
         result = json.load(fh)
     only_new_users = bool(options.get("onlyNew"))

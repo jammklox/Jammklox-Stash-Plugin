@@ -4,6 +4,7 @@ import os
 import time
 
 import plog
+from i18n import tr
 from sites import SiteError, erome, nudostar
 from sites.base import HttpClient, safe_component
 
@@ -53,20 +54,26 @@ class Config:
     def problems(self):
         out = []
         if not self.image_path:
-            out.append("Plugin-Einstellung 'Download folder (images)' ist leer.")
+            out.append(tr("Plugin setting 'Download folder (images)' is empty.",
+                          "Plugin-Einstellung 'Download folder (images)' ist leer."))
         elif not os.path.isabs(self.image_path):
-            out.append("Bilder-Ordner muss ein absoluter Pfad sein: %s" % self.image_path)
+            out.append(tr("Image folder must be an absolute path: %s",
+                          "Bilder-Ordner muss ein absoluter Pfad sein: %s") % self.image_path)
         elif self.stashes and not self._inside(self.image_path, "image"):
-            out.append("Bilder-Ordner %s liegt in keiner Stash-Bibliothek, die Bilder scannt."
+            out.append(tr("Image folder %s is not inside a Stash library that scans images.",
+                          "Bilder-Ordner %s liegt in keiner Stash-Bibliothek, die Bilder scannt.")
                        % self.image_path)
         if self.video_path and self.video_path != self.image_path and self.stashes \
                 and not self._inside(self.video_path, "video"):
-            out.append("Video-Ordner %s liegt in keiner Stash-Bibliothek, die Videos scannt."
+            out.append(tr("Video folder %s is not inside a Stash library that scans videos.",
+                          "Video-Ordner %s liegt in keiner Stash-Bibliothek, die Videos scannt.")
                        % self.video_path)
         elif self.video_path == self.image_path and self.image_path and self.stashes \
                 and not self._inside(self.video_path, "video"):
-            out.append("Bilder-Ordner scannt keine Videos - Erome-Videos würden nicht als "
-                       "Szenen erkannt. Setze 'Download folder (videos)'.")
+            out.append(tr("The image folder does not scan videos - erome videos would not become "
+                          "scenes. Set 'Download folder (videos)'.",
+                          "Bilder-Ordner scannt keine Videos - Erome-Videos würden nicht als "
+                          "Szenen erkannt. Setze 'Download folder (videos)'."))
         return out
 
     def require(self):
@@ -165,7 +172,7 @@ def preview_url(stash, store, config, url_or_name, page=1):
     if not detected:
         slug = nudostar.slugify(url_or_name)
         if not slug:
-            raise ValueError("Unbekannte Eingabe: %s" % url_or_name)
+            raise ValueError(tr("Unknown input: %s", "Unbekannte Eingabe: %s") % url_or_name)
         detected = ("nudostar", {"type": "model", "slug": slug, "num": None})
     site, parsed = detected
 
@@ -230,7 +237,8 @@ def preview_albums(store, config, keys, limit=60):
         albums.append({"album": info, "imported": len(imported),
                        "draft": erome.draft_metadata(album, config.uploader_as)})
     if not albums:
-        raise ValueError("Keines der Alben konnte geladen werden. " +
+        raise ValueError(tr("None of the albums could be loaded. ",
+                            "Keines der Alben konnte geladen werden. ") +
                          "; ".join(f["error"] for f in failed[:3]))
     return {"site": "erome", "type": "multi", "albums": albums, "items": items,
             "imported": sum(1 for i in items if i["imported"]), "failed": failed}
@@ -339,7 +347,7 @@ class _Progress:
             quarter = int(written * 4 / size)
             if 0 < quarter < 4 and quarter > self._logged_quarter:
                 self._logged_quarter = quarter
-                plog.info("%s: %d%% (%s von %s, %s/s)" % (
+                plog.info("%s: %d%% (%s of %s, %s/s)" % (
                     self.state["name"], quarter * 25, _mb(written), _mb(size),
                     _mb(self.state["speed"])))
         self.flush()
@@ -350,7 +358,7 @@ class _Progress:
             self.state["skipped"] += 1
         elif size >= self.BIG:
             elapsed = max(time.time() - self._file_started, 0.001)
-            plog.info("%s: fertig (%s in %ds)" % (self.state["name"], _mb(size), elapsed))
+            plog.info("%s: done (%s in %ds)" % (self.state["name"], _mb(size), elapsed))
         self.state.update(bytes=size, size=size)
         self.flush()
 
@@ -440,13 +448,15 @@ def process_queue(stash, store, config, entry_ids=None):
         payload["errors"] = errors
         if not files:
             store.update_queue(entry["id"], "failed", payload=payload,
-                               message="Kein Download erfolgreich. " + "; ".join(errors[:3]))
+                               message=tr("No download succeeded. ", "Kein Download erfolgreich. ")
+                               + "; ".join(errors[:3]))
             continue
         for d in {os.path.dirname(f["path"]) for f in files}:
             if d not in scan_dirs:
                 scan_dirs.append(d)
         store.update_queue(entry["id"], "downloaded", payload=payload,
-                           message="%d Datei(en), %d Fehler" % (len(files), len(errors)))
+                           message=tr("%d file(s), %d error(s)", "%d Datei(en), %d Fehler")
+                           % (len(files), len(errors)))
         finished_ids.append(entry["id"])
 
     if not finished_ids:
@@ -670,13 +680,14 @@ def finalize_entry(stash, store, config, entry):
                 store.watch_set(watch["site"], watch["key"],
                                 seen=current["seen"] + list(watch["seen_add"]))
 
-    summary = "%d Bild(er), %d Video(s)" % (len(images), len(scenes))
+    summary = tr("%d image(s), %d video(s)", "%d Bild(er), %d Video(s)") % (len(images), len(scenes))
     if gallery_id:
-        summary += ", Galerie %s" % gallery_id
+        summary += tr(", gallery %s", ", Galerie %s") % gallery_id
     if missing:
-        summary += ", %d Datei(en) nach dem Scan nicht in Stash gefunden" % missing
+        summary += tr(", %d file(s) not found in Stash after the scan",
+                      ", %d Datei(en) nach dem Scan nicht in Stash gefunden") % missing
     if payload.get("errors"):
-        summary += ", %d Download-Fehler" % len(payload["errors"])
+        summary += tr(", %d download error(s)", ", %d Download-Fehler") % len(payload["errors"])
     return {"gallery_id": gallery_id, "images": len(images), "scenes": len(scenes),
             "missing": missing, "summary": summary}
 
@@ -719,12 +730,13 @@ def finalize(stash, store, config):
             status = "done" if (result["images"] or result["scenes"]) else "failed"
             message = result["summary"]
             if status == "failed":
-                message += ". Liegt der Download-Ordner in einer Stash-Bibliothek?"
+                message += tr(". Is the download folder inside a Stash library?",
+                              ". Liegt der Download-Ordner in einer Stash-Bibliothek?")
             store.update_queue(entry["id"], status, message=message)
             results.append({"id": entry["id"], "status": status, **result})
             plog.info("%s: %s" % (entry["title"], message))
         except Exception as exc:  # keep going with the other entries
-            store.update_queue(entry["id"], "failed", message="Metadaten: %s" % exc)
+            store.update_queue(entry["id"], "failed", message=tr("Metadata: %s", "Metadaten: %s") % exc)
             plog.error("%s: %s" % (entry["title"], exc))
             results.append({"id": entry["id"], "status": "failed", "error": str(exc)})
         plog.progress(n / len(entries))
