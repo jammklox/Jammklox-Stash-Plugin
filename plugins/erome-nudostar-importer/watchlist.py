@@ -9,6 +9,7 @@ import time
 
 import importer
 import plog
+from i18n import tr
 from sites import SiteError, erome, nudostar
 
 ALBUM_SITE = "erome-album"
@@ -46,7 +47,8 @@ def _count_nudostar(store, client, w):
     if model["name"] and (not w["label"] or w["label"] == slug):
         fields["label"] = model["name"]
     store.watch_set("nudostar", slug, **fields)
-    return "%d Bilder, %d importiert, %d neu" % (total, imported, fields["new_count"])
+    return tr("%d images, %d imported, %d new", "%d Bilder, %d importiert, %d neu") % (
+        total, imported, fields["new_count"])
 
 
 def _count_erome_user(store, client, w, imported_ids):
@@ -60,21 +62,24 @@ def _count_erome_user(store, client, w, imported_ids):
     new = sum(1 for i in ids if i not in imported_ids and i not in seen)
     store.watch_set("erome", user, total_count=len(ids), imported_count=imported,
                     new_count=new)
-    return "%d Alben, %d importiert, %d neu" % (len(ids), imported, new)
+    return tr("%d albums, %d imported, %d new", "%d Alben, %d importiert, %d neu") % (
+        len(ids), imported, new)
 
 
 def _count_album(store, client, w, imported_ids):
     if w["key"] in imported_ids:
         store.watch_set(ALBUM_SITE, w["key"], total_count=1, imported_count=1, new_count=0)
-        return "importiert"
+        return tr("imported", "importiert")
     album = erome.fetch_album(client, w["key"])  # raises SiteError if removed
     if album["title"] and (not w["label"] or w["label"] == w["key"]):
         store.watch_set(ALBUM_SITE, w["key"], label=album["title"])
     if not album["items"]:
         store.watch_set(ALBUM_SITE, w["key"], total_count=0, imported_count=0, new_count=0)
-        return "leer oder nicht lesbar (evtl. privat / Login nötig)"
+        return tr("empty or not readable (maybe private / login needed)",
+                  "leer oder nicht lesbar (evtl. privat / Login nötig)")
     store.watch_set(ALBUM_SITE, w["key"], total_count=1, imported_count=0, new_count=1)
-    return "noch nicht importiert (%d Bilder, %d Videos)" % (album["images"], album["videos"])
+    return tr("not imported yet (%d images, %d videos)",
+              "noch nicht importiert (%d Bilder, %d Videos)") % (album["images"], album["videos"])
 
 
 def check(store, config, only=None):
@@ -91,7 +96,7 @@ def check(store, config, only=None):
             else:
                 result = _count_album(store, client, w, imported_ids)
         except Exception as exc:  # one broken entry must not stop the whole run
-            result = "Fehler: %s" % exc
+            result = tr("Error: %s", "Fehler: %s") % exc
             plog.warning("%s/%s: %s" % (w["site"], w["key"], exc))
         store.watch_set(w["site"], w["key"], last_checked=time.time(), last_result=result)
         plog.info("%s %s: %s" % (w["site"], w["label"] or w["key"], result))
@@ -125,8 +130,8 @@ def download(stash, store, config, only=None):
                     payload = importer.build_payload(config, "nudostar", info, items, reviewed)
                     queued_ids.append(store.enqueue(
                         "nudostar", model["page_url"] + "#auto",
-                        "%s (%d neu)" % (model["name"], len(items)), payload))
-                result = "%d Bilder eingereiht" % len(items)
+                        tr("%s (%d new)", "%s (%d neu)") % (model["name"], len(items)), payload))
+                result = tr("%d images queued", "%d Bilder eingereiht") % len(items)
             elif w["site"] == "erome":
                 seen = set(w["seen"])
                 new = [i for i in _user_album_ids(client, w["key"])
@@ -135,15 +140,15 @@ def download(stash, store, config, only=None):
                     queued_ids.append(importer.enqueue_lazy_erome(
                         store, album_id, watch={"site": "erome", "key": w["key"],
                                                 "seen_add": [album_id]}))
-                result = "%d Alben eingereiht" % len(new)
+                result = tr("%d albums queued", "%d Alben eingereiht") % len(new)
             else:
                 if w["key"] in imported_ids:
-                    result = "bereits importiert"
+                    result = tr("already imported", "bereits importiert")
                 else:
                     queued_ids.append(importer.enqueue_lazy_erome(store, w["key"]))
-                    result = "eingereiht"
+                    result = tr("queued", "eingereiht")
         except Exception as exc:  # one broken entry must not stop the whole run
-            result = "Fehler: %s" % exc
+            result = tr("Error: %s", "Fehler: %s") % exc
         store.watch_set(w["site"], w["key"], last_checked=time.time(), last_result=result)
         plog.info("%s %s: %s" % (w["site"], w["label"] or w["key"], result))
         plog.progress(n / max(1, len(entries)) * 0.2)

@@ -26,6 +26,7 @@ Notes from building the plugins in this repo against **Stash v0.32**. Where a no
 
 ## UI plugins (`window.PluginApi`, React 18)
 
+- **Stash's UI language** is in `configuration { interface { language } }` (e.g. `de-DE`, `en-GB`), readable both from the browser and from a Python plugin through GraphQL (verified). Use it to translate a plugin instead of a plugin setting of its own.
 - **Plain JS with no build step works fine.** Use `PluginApi.React.createElement`, or build DOM inside a `useRef` container as both plugins here do.
 - **Routes:** register them with `PluginApi.register.route("/my-route", Page)`.
   - Do not use the `/plugin/...` prefix. Stash's plugin asset handler owns it, so a page reload gives a 404 (verified).

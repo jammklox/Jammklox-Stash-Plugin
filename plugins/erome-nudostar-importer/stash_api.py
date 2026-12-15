@@ -72,6 +72,7 @@ class Stash:
               configuration {
                 general { stashes { path excludeImage excludeVideo }
                           createGalleriesFromFolders }
+                interface { language }
                 plugins(include: $ids)
               }
             }""", {"ids": [PLUGIN_ID]})
@@ -82,6 +83,7 @@ class Stash:
             "settings": plugins.get(PLUGIN_ID) or {},
             "stashes": general.get("stashes") or [],
             "folder_galleries": bool(general.get("createGalleriesFromFolders")),
+            "language": (conf.get("interface") or {}).get("language") or "",
         }
 
     # ----------------------------------------------------------- entities
