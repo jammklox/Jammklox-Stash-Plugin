@@ -981,6 +981,15 @@
         feedback("right"), feedback("wrong"))));
   }
 
+  // The count in brackets must match what the filter uses: a performer-tag filter
+  // counts performers (the tag is usually not on any image), image tags count images.
+  function suggestionLabel(key, e) {
+    if (e.n !== undefined) return e.name + " (" + e.n + " pictures)";
+    if (key === "performer_tag_ids" && e.performer_count !== undefined) return e.name + " (" + e.performer_count + " performers)";
+    if (e.image_count !== undefined) return e.name + " (" + e.image_count + " images)";
+    return e.name;
+  }
+
   function entityList(key, kind, obj, changed) {
     var wrap = h("div", { class: "bq-entities" });
     var names = obj["_" + key] || {};
@@ -996,7 +1005,7 @@
       var search = debounce(async function () {
         if (!input.value.trim()) { clear(list); return; }
         try {
-          var res = await api("game/" + kind + "?q=" + encodeURIComponent(input.value));
+          var res = await api("game/" + kind + "?q=" + encodeURIComponent(input.value) + (key === "performer_tag_ids" ? "&of=performers" : ""));
           clear(list);
           (res.performers || res.tags || []).forEach(function (e) {
             append(list, h("div", { class: "bq-suggest-item", onmousedown: function (ev) {
@@ -1005,7 +1014,7 @@
               if (obj[key].indexOf(id) < 0) obj[key].push(id);
               names[id] = e.name;
               draw(); changed();
-            } }, e.name + (e.n !== undefined ? " (" + e.n + ")" : e.image_count !== undefined ? " (" + e.image_count + ")" : "")));
+            } }, suggestionLabel(key, e)));
           });
         } catch (err) { /* ignore */ }
       }, 200);

@@ -400,7 +400,7 @@ class Server:
         if head == "performers":
             return web.json_response({"performers": g.search_performers(q.get("q", ""))})
         if head == "tags":
-            return web.json_response({"tags": await self.stash.find_tags(q.get("q", ""))})
+            return web.json_response({"tags": await self.stash.find_tags(q.get("q", ""), of=q.get("of", "images"))})
         if head == "start" and method == "POST":
             return web.json_response(await g.start(await body()))
         if head == "s" and len(parts) == 3:
