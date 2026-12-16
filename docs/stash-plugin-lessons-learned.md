@@ -52,6 +52,8 @@ Notes from building the plugins in this repo against **Stash v0.32**. Where a no
   - `/performer/{id}/image`, `/gallery/{id}/{cover|preview/{n}}`, `/group/{id}/{frontimage|backimage}`
   - `?default=true` returns the placeholder image.
 - **With a login enabled**, unauthenticated requests get **302 → /login**, not 401. A server-side client must use `allow_redirects=False`, or it ends up decoding the login HTML as an image.
+  - **Exception: `POST /graphql` gets `401` with an empty body** (`Www-Authenticate: FormBased`), and Stash does not log the rejected request (verified v0.32). A plugin UI page that is left open until the session expires then fails with `JSON.parse: unexpected end of data` unless it checks the status first. Check for 401 before `res.json()` and send the user to `/login?returnURL=<path>`.
+  - To test session expiry, set `max_session_age: 20` (seconds) in the test Stash's `config.yml`. Deleting the cookie in the browser is not a reliable test, because Stash may set a fresh one.
 - **The API key** lives in `config.yml` as `api_key:`. Send it as the `ApiKey` header. It appears when the user generates one under *Settings → Security*, so re-read it on 401/302.
 - **Never cache "request without credentials is OK".** It is only true while Stash has no login, and the user can turn one on at any time. Re-check every few seconds, because a stale cache was a real security bug here.
 - **Proxying:**

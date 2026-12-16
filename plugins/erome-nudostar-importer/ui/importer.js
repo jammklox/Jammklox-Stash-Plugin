@@ -74,7 +74,21 @@
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ query: query, variables: variables || {} })
     });
-    var json = await res.json();
+    // An expired Stash login answers 401 with an empty body (verified v0.32); a redirect to
+    // /login is handled the same way. Show a clear warning instead of a JSON parse error.
+    if (res.status === 401 || (res.redirected && /\/login/.test(res.url))) {
+      if (!S.loggedOut) { S.loggedOut = true; render(); }
+      throw new Error(T("Your Stash login has expired. Please log in again.",
+                        "Deine Stash-Anmeldung ist abgelaufen. Bitte neu anmelden."));
+    }
+    var text = await res.text();
+    var json = null;
+    try { json = text ? JSON.parse(text) : null; } catch (e) { /* not JSON, reported below */ }
+    if (!json) {
+      throw new Error(T("Stash answered HTTP ", "Stash antwortete HTTP ") + res.status +
+        (text ? ": " + text.slice(0, 200) : T(" with an empty reply.", " ohne Inhalt.")));
+    }
+    if (S.loggedOut) { S.loggedOut = false; render(); }
     if (json.errors && json.errors.length) {
       throw new Error(json.errors.map(function (e) { return e.message; }).join("; "));
     }
@@ -111,7 +125,8 @@
     busy: false,
     message: null,
     queue: null,
-    queueTimer: null
+    queueTimer: null,
+    loggedOut: false      // Stash answered 401: the login session has expired
   };
   var root = null;
 
@@ -148,7 +163,15 @@
         h("b", { text: T("Setup needed: ", "Einrichtung nötig: ") }), S.env.problems.join(" "),
         T(" (Settings → Plugins → Erome & NudoStar Importer)", " (Einstellungen → Plugins → Erome & NudoStar Importer)")));
     }
-    if (S.message) {
+    if (S.loggedOut) {
+      root.appendChild(h("div", { class: "ennu-alert ennu-alert-error" },
+        h("span", { text: T("Your Stash login has expired, so nothing can be loaded or imported. Log in again and then retry.",
+                            "Deine Stash-Anmeldung ist abgelaufen, daher kann nichts geladen oder importiert werden. Melde dich neu an und versuche es dann erneut.") }),
+        h("button", { class: "btn btn-primary", onclick: function () {
+          window.location.href = "/login?returnURL=" + encodeURIComponent(window.location.pathname + window.location.search);
+        } }, T("Log in", "Anmelden"))));
+    }
+    if (S.message && !(S.loggedOut && S.message.kind === "error")) {
       root.appendChild(h("div", { class: "ennu-alert ennu-alert-" + S.message.kind },
         h("span", { text: S.message.text }),
         h("button", { class: "ennu-alert-close", title: T("Close", "Schließen"), onclick: function () { setMessage(null); } }, "×")));
