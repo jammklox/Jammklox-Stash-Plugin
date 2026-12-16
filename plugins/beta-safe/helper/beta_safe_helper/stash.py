@@ -301,10 +301,12 @@ class Stash:
              "c": {"performers": {"value": [str(performer_id)], "modifier": "INCLUDES"}}})
         return [int(s["id"]) for s in (data.get("findScenes") or {}).get("scenes") or []]
 
-    async def find_tags(self, q, limit=20):
+    async def find_tags(self, q, limit=20, of="images"):
+        """Tags matching q, most used first: by images, or by performers for performer-tag filters."""
+        sort = "performers_count" if of == "performers" else "images_count"
         data = await self.gql(
-            "query($f: FindFilterType) { findTags(filter: $f) { tags { id name image_count } } }",
-            {"f": {"q": q, "per_page": limit, "sort": "images_count", "direction": "DESC"}})
+            "query($f: FindFilterType) { findTags(filter: $f) { tags { id name image_count performer_count } } }",
+            {"f": {"q": q, "per_page": limit, "sort": sort, "direction": "DESC"}})
         return (data.get("findTags") or {}).get("tags") or []
 
     async def ensure_tag(self, name):
