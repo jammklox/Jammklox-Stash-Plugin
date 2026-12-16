@@ -5,6 +5,8 @@ Image page:  https://nudostar.tv/models/<slug>/<num>/
 Full image:  https://nudostar.tv/contents/<s0>/<s1>/<slug>/<bucket>/<slug>_<num:04>.jpg
 Thumbnail:   same with _320px before .jpg
 bucket = (num // 1000 + 1) * 1000   (1..999 -> 1000, 1000..1999 -> 2000, ...)
+s0/s1 = first two slug characters, each kept if a letter a-z, else "-"
+        (111-lillyy -> -/-/, k4yla668 -> k/-/, abigail-breslin -> a/b/)
 
 The site has no tags or categories; the page title holds the model name and
 aliases: "Name / alias / alias Nude OnlyFans - NudoStar.TV!".
@@ -51,9 +53,14 @@ def image_page_url(slug, num):
     return "%s/models/%s/%d/" % (ROOT, slug, num)
 
 
+def _dir_char(char):
+    """NudoStar folder letter: a-z stays, digits and . _ - become '-'."""
+    return char if "a" <= char <= "z" else "-"
+
+
 def image_url(slug, num, thumb=False):
-    s0 = slug[0]
-    s1 = slug[1] if len(slug) > 1 else slug[0]
+    s0 = _dir_char(slug[0])
+    s1 = _dir_char(slug[1] if len(slug) > 1 else slug[0])
     bucket = (num // 1000 + 1) * 1000
     suffix = "_320px" if thumb else ""
     return "%s/contents/%s/%s/%s/%d/%s_%04d%s.jpg" % (

@@ -1,6 +1,6 @@
 name: Erome & NudoStar Importer
 description: Browse erome albums and NudoStar models inside Stash and import images and videos with tags, performers and studios. Select single files, review metadata, then download in full quality. Keeps a list of models/users/albums (importable from an old scraper DB and Firefox bookmarks).
-version: 0.5.1
+version: 0.5.2
 url: https://github.com/jammklox/Jammklox-Stash-Plugin
 
 exec:
