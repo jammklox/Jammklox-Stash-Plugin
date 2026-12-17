@@ -270,6 +270,8 @@ UI (ui/image-duplicates.js, route /image-duplicates)
 
 - A group key is its sorted image ids joined by commas. After any action the group is marked done, even if images were left unticked. Deleted ids are also removed from every other group.
 - The UI never ticks zip images automatically (Stash can't delete their files).
+- Auto-keep (`autoSelect`): `RULES` give each image a score (higher = keep). The order is the first rule, the second stage ("then, if equal"), then the fixed fallbacks resolution, size and oldest. `quality` ("least loss") = full-resolution tier (within 2 % of the group's most pixels), then format rank (lossless 2, lossy 1, GIF 0), then bits per pixel. Both rules are kept in localStorage (`idc-keepRule`, `idc-keepRule2`).
+- The info text under a picture opens `/images/<id>` in a new tab (`window.open`), so the selections on the page are kept.
 
 ### Debugging
 

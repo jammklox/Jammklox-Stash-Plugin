@@ -122,6 +122,7 @@
     perPage: store("perPage") || 20,
     sort: store("sort") || "savings",
     keepRule: store("keepRule") || "resolution",
+    keepRule2: store("keepRule2") || (store("keepRule") === "quality" ? "resolution" : "quality"),
     mergeOpts: Object.assign({}, MERGE_DEFAULTS, store("mergeOpts") || {}),
     deleteFile: store("deleteFile") !== false,
     showOptions: false,
@@ -137,6 +138,7 @@
     compare: null,         // {key, idx, side}
     pollTimer: null
   };
+  if (S.keepRule2 === S.keepRule) S.keepRule2 = S.keepRule === "quality" ? "resolution" : "quality";
   var root = null;
 
   function setMessage(kind, text) { S.message = text ? { kind: kind, text: text } : null; render(); }
@@ -207,7 +209,7 @@
     }
     (data.groups || []).forEach(function (g) {
       g.ids = g.ids.filter(function (i) { return S.details[i]; }); // deleted outside the plugin
-      if (!S.sel[g.key]) S.sel[g.key] = autoSelect(g, S.keepRule);
+      if (!S.sel[g.key]) S.sel[g.key] = autoSelect(g, S.keepRule, S.keepRule2);
     });
     data.groups = (data.groups || []).filter(function (g) { return g.ids.length > 1; });
     S.data = data;
@@ -220,22 +222,64 @@
     return (d.tags || []).length + (d.performers || []).length + (d.galleries || []).length +
       (d.studio ? 1 : 0) + (d.rating100 ? 1 : 0) + (d.title ? 1 : 0);
   }
-  function autoSelect(g, rule) {
+  // "Least loss": a copy with clearly fewer pixels (> 2 % less than the biggest of the group)
+  // has lost the most. Among copies of practically the same resolution, lossless formats come
+  // first, GIF (256 colours) last, then the least compressed file (most bits per pixel).
+  // Formats as Stash reports them (JPEG is "mjpeg").
+  var LOSSLESS = { png: 1, bmp: 1, tiff: 1, tif: 1, qoi: 1 };
+  function formatRank(id) {
+    var fmt = String(file0(S.details[id] || {}).format || "").toLowerCase();
+    return LOSSLESS[fmt] ? 2 : fmt === "gif" ? 0 : 1;
+  }
+  function bitsPerPixel(g, id) {
+    var f = info(g, id), px = f[0] * f[1];
+    return px ? (f[2] * 8) / px / Math.max(1, f[5]) : 0;  // several identical files: one file's share
+  }
+  // Each rule returns a score per image, higher = keep.
+  var RULES = {
+    resolution: function (g, i) { var f = info(g, i); return f[0] * f[1]; },
+    size: function (g, i) { return info(g, i)[2]; },
+    quality: function (g, i) {
+      var f = info(g, i), px = f[0] * f[1];
+      var maxPx = Math.max.apply(null, g.ids.map(function (o) { var x = info(g, o); return x[0] * x[1]; }));
+      var tier = !maxPx || px >= 0.98 * maxPx ? 1 : px / maxPx * 0.98;  // 1 = full resolution
+      return tier * 1e7 + formatRank(i) * 1000 + Math.min(bitsPerPixel(g, i), 999);
+    },
+    metadata: function (g, i) { return metaCount(i); },
+    oldest: function (g, i) { return -i; },
+    newest: function (g, i) { return i; }
+  };
+  function keepRules() {
+    return [["resolution", T("Highest resolution", "Höchste Auflösung")],
+            ["quality", T("Least loss", "Geringster Verlust")],
+            ["size", T("Largest file", "Größte Datei")],
+            ["metadata", T("Most metadata", "Meiste Metadaten")],
+            ["oldest", T("Oldest in Stash", "Älteste in Stash")],
+            ["newest", T("Newest in Stash", "Neueste in Stash")]];
+  }
+  function autoSelect(g, rule, rule2) {
     var ids = g.ids.slice();
-    function px(i) { var f = info(g, i); return f[0] * f[1]; }
-    function size(i) { return info(g, i)[2]; }
-    var cmp = {
-      resolution: function (a, b) { return px(b) - px(a) || size(b) - size(a) || a - b; },
-      size: function (a, b) { return size(b) - size(a) || px(b) - px(a) || a - b; },
-      oldest: function (a, b) { return a - b; },
-      newest: function (a, b) { return b - a; },
-      metadata: function (a, b) { return metaCount(b) - metaCount(a) || px(b) - px(a) || size(b) - size(a) || a - b; }
-    }[rule] || function (a, b) { return a - b; };
-    ids.sort(cmp);
+    // first rule, then the second stage for ties, then fixed fallbacks
+    var order = [rule, rule2 || S.keepRule2, "resolution", "size", "oldest"]
+      .filter(function (r, k, all) { return RULES[r] && all.indexOf(r) === k; });
+    ids.sort(function (a, b) {
+      for (var k = 0; k < order.length; k++) {
+        var d = RULES[order[k]](g, b) - RULES[order[k]](g, a);
+        if (Math.abs(d) > 1e-9) return d;
+      }
+      return a - b;
+    });
     var keep = ids[0], remove = {};
     // files inside zip archives are never deleted by Stash, so they are not ticked automatically
     ids.slice(1).forEach(function (i) { if (!info(g, i)[3]) remove[i] = true; });
     return { keep: keep, remove: remove };
+  }
+  function setKeepRules(rule, rule2) {
+    if (rule2 === rule) rule2 = rule === "quality" ? "resolution" : "quality";
+    S.keepRule = rule; S.keepRule2 = rule2;
+    store("keepRule", rule); store("keepRule2", rule2);
+    ((S.data || {}).groups || []).forEach(function (g) { S.sel[g.key] = autoSelect(g, rule, rule2); });
+    render();
   }
   function removeIds(key) {
     var sel = S.sel[key] || { remove: {} };
@@ -443,14 +487,16 @@
         h("select", { class: "form-control form-control-sm", onchange: function (e) { S.sort = e.target.value; store("sort", S.sort); guarded(function () { return loadPage(1); }); } },
           [["savings", T("Most space to free", "Am meisten Speicher frei")], ["count", T("Most images", "Meiste Bilder")], ["newest", T("Newest images", "Neueste Bilder")], ["oldest", T("Oldest images", "Älteste Bilder")]]
             .map(function (o) { return h("option", { value: o[0], selected: S.sort === o[0] ? "selected" : null, text: o[1] }); }))),
-      h("label", null, h("small", { text: T("Keep automatically", "Automatisch behalten") }),
-        h("select", { class: "form-control form-control-sm", onchange: function (e) {
-          S.keepRule = e.target.value; store("keepRule", S.keepRule);
-          ((S.data || {}).groups || []).forEach(function (g) { S.sel[g.key] = autoSelect(g, S.keepRule); });
-          render();
-        } },
-          [["resolution", T("Highest resolution", "Höchste Auflösung")], ["size", T("Largest file", "Größte Datei")], ["metadata", T("Most metadata", "Meiste Metadaten")], ["oldest", T("Oldest in Stash", "Älteste in Stash")], ["newest", T("Newest in Stash", "Neueste in Stash")]]
-            .map(function (o) { return h("option", { value: o[0], selected: S.keepRule === o[0] ? "selected" : null, text: o[1] }); }))),
+      h("label", { title: T("Least loss = full resolution first (copies with more than 2 % fewer pixels lose), then a lossless format (PNG, BMP, TIFF) over a lossy one, then the least compressed file (most bits per pixel)",
+          "Geringster Verlust = zuerst volle Auflösung (Kopien mit über 2 % weniger Pixeln verlieren), dann verlustfreies Format (PNG, BMP, TIFF) vor verlustbehaftetem, dann die am wenigsten komprimierte Datei (meiste Bit pro Pixel)") },
+        h("small", { text: T("Keep automatically", "Automatisch behalten") }),
+        h("select", { class: "form-control form-control-sm", onchange: function (e) { setKeepRules(e.target.value, S.keepRule2); } },
+          keepRules().map(function (o) { return h("option", { value: o[0], selected: S.keepRule === o[0] ? "selected" : null, text: o[1] }); }))),
+      h("label", { title: T("Decides when the first rule is a tie, e.g. two copies with the same resolution", "Entscheidet bei Gleichstand der ersten Regel, z. B. zwei Kopien mit gleicher Auflösung") },
+        h("small", { text: T("then, if equal", "danach, bei Gleichstand") }),
+        h("select", { class: "form-control form-control-sm", onchange: function (e) { setKeepRules(S.keepRule, e.target.value); } },
+          keepRules().filter(function (o) { return o[0] !== S.keepRule; })
+            .map(function (o) { return h("option", { value: o[0], selected: S.keepRule2 === o[0] ? "selected" : null, text: o[1] }); }))),
       h("label", null, h("small", { text: T("Groups per page", "Gruppen pro Seite") }),
         h("select", { class: "form-control form-control-sm", onchange: function (e) { S.perPage = Number(e.target.value); store("perPage", S.perPage); guarded(function () { return loadPage(1); }); } },
           [10, 20, 50, 100].map(function (n) { return h("option", { value: n, selected: S.perPage === n ? "selected" : null, text: String(n) }); }))),
@@ -562,10 +608,15 @@
         h("label", { class: "idc-check" }, h("input", { type: "radio", name: "keep-" + g.key, checked: keep, onchange: setKeep }), h("span", { text: T("Keep", "Behalten") })),
         h("label", { class: "idc-check" }, h("input", { type: "checkbox", checked: removing, disabled: keep, onchange: function (e) { toggleRemove(e.target.checked); } }), h("span", { text: T("Remove", "Entfernen") })),
         h("a", { class: "idc-open", href: "/images/" + id, target: "_blank", rel: "noopener", title: T("Open in Stash", "In Stash öffnen") }, "↗")),
-      h("div", { class: "idc-meta" },
+      h("div", { class: "idc-meta", title: T("Open this image in Stash (new tab)", "Dieses Bild in Stash öffnen (neuer Tab)"),
+        onclick: function (e) {
+          if (e.target.closest && e.target.closest("a")) return;  // gallery links keep their own target
+          window.open("/images/" + id, "_blank", "noopener");
+        } },
         h("div", null,
           h("span", { class: px === bestPx ? "idc-best" : "", text: inf[0] + "×" + inf[1] }), " · ",
-          h("span", { class: inf[2] === bestSize ? "idc-best" : "", text: fmtBytes(inf[2]) }),
+          h("span", { class: inf[2] === bestSize ? "idc-best" : "", text: fmtBytes(inf[2]),
+            title: bitsPerPixel(g, id).toFixed(2) + T(" bits per pixel", " Bit pro Pixel") }),
           f.format ? " · " + fmtFormat(f.format) : "",
           inf[5] > 1 ? " · " + inf[5] + T(" files", " Dateien") : ""),
         h("div", { class: "idc-path", title: path }, h("span", { class: "idc-muted", text: dirname(path) + "/" }), basename(path)),

@@ -30,7 +30,7 @@ from i18n import tr  # noqa: E402
 from stash_api import Stash, StashError  # noqa: E402
 from store import Store, default_data_dir, group_key, open_groups  # noqa: E402
 
-VERSION = "0.1.0"
+VERSION = "0.2.0"
 DEFAULT_DISTANCE = 4
 MAX_DISTANCE = 16
 
