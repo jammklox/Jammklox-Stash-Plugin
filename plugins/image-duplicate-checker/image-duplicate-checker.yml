@@ -1,0 +1,39 @@
+name: Image Duplicate Checker
+description: Finds duplicate and near-duplicate images by their perceptual hash (phash) and lets you merge their metadata into the best copy and delete the rest, like Stash's scene duplicate checker. Fast enough for libraries with hundreds of thousands of images.
+version: 0.1.0
+url: https://github.com/jammklox/Jammklox-Stash-Plugin
+
+exec:
+  - python
+  - "{pluginDir}/main.py"
+
+interface: raw
+errLog: info
+
+settings:
+  defaultDistance:
+    displayName: Default search distance
+    description: "How different two images may be (bits of the 64-bit phash) for the task on the Tasks page and as the preset on the plugin page. 0 = identical phash, 4 = default, 8 = loose. Empty = 4."
+    type: STRING
+
+  skipSameGallery:
+    displayName: Don't pair images of the same gallery
+    description: Images that share a gallery are never matched with each other (photo series often look alike). Images can still end up in one group through a third image.
+    type: BOOLEAN
+
+  dataPath:
+    displayName: Data folder (optional)
+    description: Where search results and "not duplicates" decisions are stored. Empty = <stash config dir>/plugin_data/image-duplicate-checker.
+    type: STRING
+
+tasks:
+  - name: Find duplicate images
+    description: Groups all images by phash with the default distance. Open "Image duplicates" (top navigation) to review the result. Run "Generate → Image perceptual hashes" first.
+    defaultArgs:
+      mode: scan
+
+ui:
+  javascript:
+    - ui/image-duplicates.js
+  css:
+    - ui/image-duplicates.css

@@ -8,6 +8,7 @@ Stash → **Settings → Plugins → Available Plugins → Add Source**, URL `ht
 |---|---|
 | [Erome & NudoStar Importer](#erome--nudostar-importer) | browse erome / NudoStar inside Stash and import selected files with metadata |
 | [Beta Safe](plugins/beta-safe/README.md) | censors thumbnails and images with NudeNet, switchable with a navbar toggle (needs a one-time `sudo bash setup.sh` for its helper service) |
+| [Image Duplicate Checker](plugins/image-duplicate-checker/README.md) | finds duplicate and near-duplicate images by phash, merges their metadata into the best copy and deletes the rest – like Stash's scene duplicate checker, fast enough for hundreds of thousands of images |
 
 ## Erome & NudoStar Importer
 
