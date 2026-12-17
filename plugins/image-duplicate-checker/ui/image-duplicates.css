@@ -112,3 +112,8 @@ body.idc-no-scroll { overflow: hidden; }
   .idc-cmp-body.two { grid-template-columns: 1fr; }
   .idc-toolbar { position: static; }
 }
+
+/* the info text under a picture opens the image's Stash page */
+.idc-meta { cursor: pointer; border-radius: 0 0 0.5rem 0.5rem; transition: background 120ms ease; }
+.idc-meta:hover { background: rgba(90, 170, 255, 0.1); }
+.idc-meta:hover .idc-path { text-decoration: underline; }

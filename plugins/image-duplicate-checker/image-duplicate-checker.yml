@@ -1,6 +1,6 @@
 name: Image Duplicate Checker
 description: Finds duplicate and near-duplicate images by their perceptual hash (phash) and lets you merge their metadata into the best copy and delete the rest, like Stash's scene duplicate checker. Fast enough for libraries with hundreds of thousands of images.
-version: 0.1.0
+version: 0.2.0
 url: https://github.com/jammklox/Jammklox-Stash-Plugin
 
 exec:

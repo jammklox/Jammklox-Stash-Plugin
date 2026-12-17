@@ -29,7 +29,11 @@ On a large library this takes hours. Images that have no phash yet are skipped, 
    - galleries, tags, performers, rating and O-count
    - **Δ** = how many bits it differs from the kept image
 4. Per group:
-   - **Keep** (radio): the copy that stays. It is chosen automatically by the rule in the toolbar: highest resolution, largest file, most metadata, oldest or newest.
+   - **Keep** (radio): the copy that stays. It is chosen automatically by two rules in the toolbar. *Keep automatically* comes first, and *then, if equal* decides ties, e.g. two copies with the same resolution:
+     - highest resolution
+     - **least loss**: full resolution first (a copy with more than 2 % fewer pixels has lost the most), then a lossless format (PNG, BMP, TIFF) over a lossy one (JPEG, WebP …; GIF last), then the least compressed file (most bits per pixel, shown when you hover over the file size)
+     - largest file, most metadata, oldest or newest in Stash
+   - Click the text under a picture (resolution, path, …) to open the image's Stash page in a new tab. Gallery names open the gallery.
    - **Remove** (checkbox): the copies to delete.
    - **Merge & remove**: copies the metadata of the removed images into the kept one, then deletes them.
    - **Remove only**: deletes without copying metadata.
