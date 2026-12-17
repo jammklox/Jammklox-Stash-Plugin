@@ -24,6 +24,17 @@ Notes from building the plugins in this repo against **Stash v0.32**. Where a no
 - **Stopping a raw-interface task in Stash kills its process without a signal** (no SIGTERM handler runs, verified in v0.32). Work a task delegated to a service must therefore be cancelled by the service: the task pings every 2 s, and the service stops the work when the pings stop for ~15 s (Beta Safe batches).
 - **Stash merges identical files into one item with several files** (same checksum). Code that goes by file path, e.g. folder-based imports, has to look at every entry of `visual_files` / `files`, not only the first.
 
+## Images, galleries and deleting (verified v0.32)
+
+- **Folder- and zip-based galleries can't be changed.** `imageUpdate(gallery_ids: …)` fails for the whole mutation with "cannot change contents of folder-based gallery". Only add images to galleries that have neither `folder` nor `files`.
+- **`imagesDestroy(delete_file: true)` never deletes files inside zip archives.** The image is gone from Stash, but the zip stays as it is. A normal rescan skips the unchanged zip, so the image only comes back once the zip changes.
+- **Without `delete_file`, removed images come back with the next scan.** The file is still in the library.
+- **Image phashes** (Generate → "Image perceptual hashes", since v0.31) are fingerprints of type `phash` on the `ImageFile`: `fingerprint(type: "phash")` returns 16 hex digits.
+  - They are `goimagehash.PerceptionHash` values, so the Hamming distance works as it does for scenes.
+  - `VideoFile`s of image clips carry *video* phashes, which can't be compared with image phashes.
+  - The generate task's `GenerateMetadataInput.imagePhashes` only fills in missing hashes unless `overwrite` is set.
+- **`runPluginTask(plugin_id, task_name, args_map)`** applies the task's `defaultArgs` and merges `args_map` over them. The returned job id can be followed with `findJob(input: {id})` (`READY` while it waits in the queue).
+
 ## UI plugins (`window.PluginApi`, React 18)
 
 - **Stash's UI language** is in `configuration { interface { language } }` (e.g. `de-DE`, `en-GB`), readable both from the browser and from a Python plugin through GraphQL (verified). Use it to translate a plugin instead of a plugin setting of its own.
@@ -93,6 +104,9 @@ Notes from building the plugins in this repo against **Stash v0.32**. Where a no
 - **UI tests:**
   - Run headless Edge with `--remote-debugging-port` and drive it over CDP with `websocket-client` from a Python venv.
   - On Windows without Python or Node, a small PowerShell script with `System.Net.WebSockets.ClientWebSocket` works as the CDP driver (steps as JSON: go, js, shot). Windows PowerShell 5.1 reads such JSON files as ANSI, so keep them ASCII (`←` instead of `←`).
+    - PowerShell variables are case-insensitive: a `$plan` variable must not be called `$steps` when the script has a `[string]$Steps` parameter, or the array is silently turned into a string.
+    - Set the viewport with `Emulation.setDeviceMetricsOverride`. Headless Edge otherwise renders a narrow mobile layout.
+    - Windows reaches a WSL Stash through the WSL IP (`hostname -I`), not `127.0.0.1`.
   - Playwright's Chromium in WSL needs `libatomic1` (sudo). Windows Edge over CDP avoids that.
   - Set the cookies with `Network.setCookie`, collect `Runtime.exceptionThrown`, and take screenshots.
   - Kill Edge with `taskkill /T` (plain `terminate()` leaves child processes behind).

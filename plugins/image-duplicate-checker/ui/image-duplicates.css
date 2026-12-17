@@ -1,0 +1,114 @@
+/* Image Duplicate Checker - same dark glass look as the other plugins in this repo. */
+.idc-root {
+  --idc-border: rgba(255, 255, 255, 0.1);
+  --idc-card: rgba(255, 255, 255, 0.035);
+  --idc-accent: rgb(90, 170, 255);
+  --idc-ok: #3fb950;
+  --idc-warn: #d29922;
+  --idc-err: #f85149;
+  --idc-radius: 0.75rem;
+  width: 100%;
+  max-width: 1880px;
+  margin: 0 auto;
+  padding: 1rem 1.5rem 5rem;
+}
+.idc-root * { box-sizing: border-box; }
+.idc-muted { opacity: 0.65; }
+.idc-grow { flex: 1 1 auto; }
+.idc-ml { margin-left: 0.75rem; }
+body.idc-no-scroll { overflow: hidden; }
+
+.idc-hero {
+  display: flex; justify-content: space-between; align-items: flex-start; gap: 1rem;
+  margin-bottom: 1rem; padding: 1.1rem 1.25rem;
+  border: 1px solid var(--idc-border); border-radius: var(--idc-radius);
+  background: linear-gradient(145deg, rgba(255, 255, 255, 0.045), rgba(255, 255, 255, 0.018));
+}
+.idc-hero h2 { margin: 0 0 0.35rem; font-size: 1.55rem; }
+.idc-badge { padding: 0.3rem 0.7rem; border: 1px solid rgba(255, 255, 255, 0.14); border-radius: 999px; font-size: 0.8rem; font-weight: 700; opacity: 0.8; }
+
+.idc-panel {
+  margin-bottom: 1rem; padding: 1rem 1.15rem;
+  border: 1px solid var(--idc-border); border-radius: var(--idc-radius); background: var(--idc-card);
+}
+.idc-empty { text-align: center; padding: 2.5rem; font-size: 1.1rem; }
+.idc-form { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 0.75rem 1rem; }
+.idc-form label, .idc-toolbar label { display: flex; flex-direction: column; gap: 0.2rem; margin: 0; }
+.idc-form label small, .idc-toolbar label small { opacity: 0.7; }
+.idc-form select { min-width: 22rem; }
+.idc-form input.form-control { min-width: 18rem; }
+.idc-root label.idc-check { flex-direction: row; align-items: center; gap: 0.4rem; cursor: pointer; }
+.idc-check input { margin: 0; }
+
+.idc-kv-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 0.6rem; margin-top: 1rem; }
+.idc-kv { padding: 0.55rem 0.75rem; border: 1px solid var(--idc-border); border-radius: 0.55rem; background: rgba(0, 0, 0, 0.12); }
+.idc-kv small { display: block; opacity: 0.65; }
+.idc-kv strong { font-size: 0.95rem; word-break: break-word; }
+
+.idc-progress-wrap { margin-top: 1rem; }
+.idc-progress { height: 8px; border-radius: 999px; background: rgba(255, 255, 255, 0.08); overflow: hidden; margin-bottom: 0.35rem; }
+.idc-progress-bar { height: 100%; background: var(--idc-accent); transition: width 400ms ease; }
+
+.idc-msg { position: relative; margin: 0.75rem 0; padding: 0.6rem 2.2rem 0.6rem 0.85rem; border-radius: 0.55rem; border: 1px solid var(--idc-border); background: rgba(255, 255, 255, 0.04); white-space: pre-line; }
+.idc-msg-error { border-color: rgba(248, 81, 73, 0.6); background: rgba(248, 81, 73, 0.12); }
+.idc-msg-warn { border-color: rgba(210, 153, 34, 0.6); background: rgba(210, 153, 34, 0.12); }
+.idc-msg-ok { border-color: rgba(63, 185, 80, 0.6); background: rgba(63, 185, 80, 0.12); }
+.idc-msg-info { border-color: rgba(90, 170, 255, 0.5); background: rgba(90, 170, 255, 0.1); }
+.idc-x { position: absolute; top: 0.35rem; right: 0.5rem; border: 0; background: transparent; color: inherit; font-size: 1.3rem; line-height: 1; opacity: 0.7; cursor: pointer; }
+.idc-x:hover { opacity: 1; }
+
+.idc-toolbar {
+  position: sticky; top: 3.5rem; z-index: 5;
+  display: flex; flex-wrap: wrap; align-items: flex-end; gap: 0.6rem 1rem;
+  margin-bottom: 0.75rem; padding: 0.7rem 0.9rem;
+  border: 1px solid var(--idc-border); border-radius: var(--idc-radius);
+  background: rgba(20, 24, 30, 0.92); backdrop-filter: blur(6px);
+}
+.idc-options { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 0.5rem 1rem; }
+.idc-pager { display: flex; align-items: center; justify-content: center; gap: 0.75rem; margin: 0.75rem 0; }
+
+.idc-group { margin-bottom: 1rem; border: 1px solid var(--idc-border); border-radius: var(--idc-radius); background: var(--idc-card); overflow: hidden; }
+.idc-group-head { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 0.5rem; padding: 0.6rem 0.9rem; border-bottom: 1px solid var(--idc-border); background: rgba(255, 255, 255, 0.025); }
+.idc-group-actions { display: flex; flex-wrap: wrap; gap: 0.4rem; }
+.idc-tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 0.75rem; padding: 0.75rem; }
+
+.idc-tile { display: flex; flex-direction: column; border: 2px solid transparent; border-radius: 0.6rem; background: rgba(0, 0, 0, 0.18); overflow: hidden; }
+.idc-tile.is-keep { border-color: var(--idc-ok); }
+.idc-tile.is-remove { border-color: rgba(248, 81, 73, 0.75); }
+.idc-tile.is-remove .idc-thumb img { opacity: 0.55; }
+.idc-thumb { position: relative; height: 220px; display: flex; align-items: center; justify-content: center; background: rgba(0, 0, 0, 0.35); cursor: zoom-in; }
+.idc-thumb img { max-width: 100%; max-height: 100%; object-fit: contain; }
+.idc-flag { position: absolute; top: 0.4rem; left: 0.4rem; padding: 0.1rem 0.45rem; border-radius: 0.35rem; font-size: 0.72rem; font-weight: 800; letter-spacing: 0.05em; color: #fff; }
+.idc-cmp-label .idc-flag { position: static; }
+.idc-flag.keep { background: var(--idc-ok); }
+.idc-flag.remove { background: var(--idc-err); }
+.idc-flag.stay { background: rgba(110, 118, 129, 0.9); }
+.idc-flag.zip { left: auto; right: 0.4rem; background: var(--idc-warn); }
+.idc-dist { position: absolute; bottom: 0.4rem; right: 0.4rem; padding: 0.05rem 0.4rem; border-radius: 0.35rem; background: rgba(0, 0, 0, 0.7); font-size: 0.75rem; font-weight: 700; }
+.idc-tile-controls { display: flex; align-items: center; gap: 0.9rem; padding: 0.45rem 0.6rem 0.2rem; }
+.idc-open { margin-left: auto; text-decoration: none; opacity: 0.7; }
+.idc-open:hover { opacity: 1; }
+.idc-meta { padding: 0.2rem 0.6rem 0.6rem; font-size: 0.82rem; line-height: 1.4; }
+.idc-best { color: var(--idc-ok); font-weight: 700; }
+.idc-path { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; direction: rtl; text-align: left; }
+.idc-path span { direction: ltr; }
+.idc-line { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+.idc-overlay { position: fixed; inset: 0; z-index: 2000; display: flex; flex-direction: column; background: rgba(5, 7, 10, 0.96); }
+.idc-cmp-bar { position: relative; display: flex; flex-wrap: wrap; align-items: center; gap: 0.6rem; padding: 0.6rem 3rem 0.6rem 1rem; border-bottom: 1px solid var(--idc-border); }
+.idc-cmp-body { flex: 1 1 auto; display: grid; grid-template-columns: 1fr; gap: 0.5rem; padding: 0.5rem; min-height: 0; }
+.idc-cmp-body.two { grid-template-columns: 1fr 1fr; }
+.idc-cmp-pane { display: flex; flex-direction: column; min-height: 0; }
+.idc-cmp-label { padding: 0.25rem 0.4rem; font-size: 0.85rem; }
+.idc-cmp-img { flex: 1 1 auto; display: flex; align-items: center; justify-content: center; min-height: 0; }
+.idc-cmp-img img { max-width: 100%; max-height: calc(100vh - 7rem); object-fit: contain; }
+
+@media (max-width: 700px) {
+  .idc-root { padding: 0.5rem 0.5rem 4rem; }
+  .idc-form select, .idc-form input.form-control { min-width: 0; width: 100%; }
+  .idc-form label { width: 100%; }
+  .idc-tiles { grid-template-columns: repeat(auto-fill, minmax(160px, 1fr)); }
+  .idc-thumb { height: 160px; }
+  .idc-cmp-body.two { grid-template-columns: 1fr; }
+  .idc-toolbar { position: static; }
+}

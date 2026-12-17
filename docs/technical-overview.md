@@ -6,8 +6,11 @@ A map for debugging and adding features. The user-facing docs are the `README.md
 build_site.sh               zips plugins/*/ + writes index.yml (GitHub Pages, .github/workflows/deploy.yml)
 plugins/erome-nudostar-importer/
 plugins/beta-safe/
+plugins/image-duplicate-checker/
 docs/
 ```
+
+Section 3 covers the Image Duplicate Checker.
 
 ---
 
@@ -231,3 +234,45 @@ Running the helper by hand: `BETA_SAFE_DATA=/var/lib/beta-safe BETA_SAFE_STASH_C
 - tiled or full-resolution re-detect, and running 640m on the first full-size open (GitHub issue: tiled re-detect of small boxes for game candidates)
 - tag- or performer-based rule overrides
 - Body Quiz: "Quiz this performer" and mastery badge on the performer page, "Quiz with this filter" for saved filters (GitHub issue)
+
+---
+
+## 3. Image Duplicate Checker (`image-duplicate-checker`)
+
+**What it does:** groups images whose phashes are within a Hamming distance, then merges metadata into the kept copy and deletes the rest. Python stdlib only, `interface: raw`. User docs: [plugins/image-duplicate-checker/README.md](../plugins/image-duplicate-checker/README.md).
+
+### Flow
+
+```
+UI (ui/image-duplicates.js, route /image-duplicates)
+  └─ runPluginTask("Find duplicate images", args_map {mode: scan, distance, skip_same_gallery, path})
+        main.scan: stash_api.iter_image_hashes (findImages, 4000 per page, ImageFile phash/size/w/h/zip)
+        → grouping.find_groups → store results.json; progress in status.json (+ Stash progress)
+  └─ polls runPluginOperation(mode=env) every 2 s and findJob(job id) while a search runs
+  └─ runPluginOperation(mode=groups, page, per_page, sort) → open groups with per-image info
+        [width, height, size, in_zip, phash, file_count]; details (paths, tags, galleries) come from
+        /graphql in the browser
+  └─ merge / delete / ignore / dismiss → mark the group done in results.json
+```
+
+### Files
+
+| File | Role |
+|---|---|
+| `main.py` | entry point, `scan`, `groups_page`, `suggested_keep` (most pixels, then biggest file, then lowest id), `savings` (files of zip images don't count) |
+| `grouping.py` | `find_groups(items, distance, galleries, skip_same_gallery, ignored)`. Identical hashes are collapsed first; `close_pairs` uses multi-index hashing: m blocks, radius `d // m` per block, `choose_blocks` picks m from a cost estimate (weights measured in CPython 3.12). Union-find over image ids, so all files of one image are one node |
+| `merge.py` | `merge_payload` (pure): union of tags/performers/URLs, manual galleries only (`manual_galleries`), max rating, organized OR, fill empty title/code/details/photographer/date/studio, O-count sum. `merge` = `imageUpdate` + `imageIncrementO` × n (capped at 1000) + `imagesDestroy(delete_file, delete_generated, destroy_file_entry)` |
+| `store.py` | `results.json` (groups, info, `done` group keys, `removed` ids), `status.json` (state running/done/error; `stale` after 120 s without update, because Stash kills stopped tasks without a signal), `ignored.json` (sets of ids; a group is dropped if it lies completely inside one) |
+| `stash_api.py` | GraphQL client, `iter_image_hashes`, `generate_phashes` |
+| `ui/image-duplicates.js` | page, group cards, compare overlay (keys ← → K X Esc), auto-select rules, `T(en, de)` language like the importer, nav entry via `MainNavBar.MenuItems` |
+
+### Group keys and selection
+
+- A group key is its sorted image ids joined by commas. After any action the group is marked done, even if images were left unticked. Deleted ids are also removed from every other group.
+- The UI never ticks zip images automatically (Stash can't delete their files).
+
+### Debugging
+
+- Stash log prefix `[Plugin / Image Duplicate Checker]`: loaded image counts, timings and every merge/delete.
+- Data folder `<config>/plugin_data/image-duplicate-checker/`. Deleting `results.json` resets the page, and deleting `ignored.json` forgets the "not duplicates" decisions.
+- Grouping without Stash: `python tests/test_image_duplicates.py` (`DUP_BENCH_N=240000` for a benchmark).
