@@ -279,3 +279,20 @@ UI (ui/image-duplicates.js, route /image-duplicates)
 - Stash log prefix `[Plugin / Image Duplicate Checker]`: loaded image counts, timings and every merge/delete.
 - Data folder `<config>/plugin_data/image-duplicate-checker/`. Deleting `results.json` resets the page, and deleting `ignored.json` forgets the "not duplicates" decisions.
 - Grouping without Stash: `python tests/test_image_duplicates.py` (`DUP_BENCH_N=240000` for a benchmark).
+
+## Stack Hub (`stack-hub`)
+
+Read-only status page `/stack-hub` for the services around Stash. Stdlib only.
+
+| File | Content |
+|---|---|
+| `main.py` | modes `status`, `setup`, `setup_save` (raw interface, one process per call) |
+| `sources.py` | one reader per service, all at the same time, 6 s timeout; `problems()` builds the list at the top. Redirects are not followed, so a key never reaches another host |
+| `access.py` | addresses and keys in `plugin_data/stack-hub/access.json` (mode 600, file lock, atomic write). The browser only learns which values are set. A new address drops the stored key |
+| `host/collector.py`, `host/install.sh` | root systemd timer (15 min) that writes `host.json`: SMART, containers, backup age, failed units, restart needed, optional ntfy push |
+| `ui/stack-hub.js` | page, setup, `Tools` menu (`MainNavBar.MenuItems`) |
+
+- **A wrong qBittorrent password is tried only once** (`rejected` flag): qBittorrent bans an address after 5 failed logins, and the page polls every 20 s.
+- **Tools menu:** the links stay in the DOM and are hidden with `:has(> a[href=…])`, so other plugins need no change. The choice is the plugin setting `toolLinks`. `configurePlugin` replaces the whole map, so read it first.
+- **The collector is copied to `/usr/local/lib/stack-hub`** (root-owned): Stash's user can write to the plugin folder, and must not decide what runs as root. The result is written with the rights of the folder's owner. After an update of the collector, run `install.sh` again.
+- **Tests:** `tests/test_stack_hub.py` with the fake services in `tests/fake_stack.py`.

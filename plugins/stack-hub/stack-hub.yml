@@ -1,0 +1,28 @@
+name: Stack Hub
+description: One page for everything around Stash - downloads and stuck imports (qBittorrent, Whisparr), indexer errors (Prowlarr), VPN exit IP, disk space, backups, SMART and containers. Also bundles the links of other plugins in one "Tools" menu. Read-only, needs no extra Python packages.
+version: 0.1.0
+url: https://github.com/jammklox/Jammklox-Stash-Plugin
+
+exec:
+  - python
+  - "{pluginDir}/main.py"
+
+interface: raw
+errLog: info
+
+settings:
+  toolLinks:
+    displayName: Links in the Tools menu
+    description: Set on the Stack Hub page (tab "Tools menu"). Comma-separated paths, e.g. /image-duplicates.
+    type: STRING
+
+  dataPath:
+    displayName: Data folder (optional)
+    description: Where the access data (readable only by Stash's user) and host.json are stored. Empty = <stash config dir>/plugin_data/stack-hub.
+    type: STRING
+
+ui:
+  javascript:
+    - ui/stack-hub.js
+  css:
+    - ui/stack-hub.css
