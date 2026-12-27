@@ -1,6 +1,6 @@
 # Beta Safe for Stash
 
-Censors pictures in Stash with [NudeNet](https://github.com/notAI-tech/NudeNet). A **Beta Safe ON/OFF** switch in the navbar toggles it. Originals are never modified.
+Censors pictures in Stash with [NudeNet](https://github.com/notAI-tech/NudeNet). A small **shield icon** in the navbar toggles it (grey = off, pink = on, yellow = on, but the helper is missing). Originals are never modified.
 
 Covered while Beta Safe is on:
 
@@ -43,7 +43,7 @@ Because every picture URL goes through the helper, all of Stash's pages are cove
 
    The service starts and stops together with `stash.service`. Options: `--port`, `--user`, `--stash-service`, `--stash-config` (see the head of `setup.sh`).
 3. If Stash has a **login**, make sure an API key exists (*Settings → Security → API Key*). The helper reads it from `config.yml` by itself.
-4. From now on, open Stash on **`http://<server>:9998`** and switch **Beta Safe** on in the navbar. The ⚙ next to the switch opens the settings and preset page.
+4. From now on, open Stash on **`http://<server>:9998`** and click the shield icon in the navbar. Status, presets and settings are under *Settings → Plugins → Beta Safe* (a right-click on the shield opens the same as a page, `/beta-safe`).
 
 **Plugin updates** through the Stash plugin manager need no sudo. The helper notices the new version within about 20 s and restarts itself. Changed Python packages are installed automatically.
 
@@ -87,7 +87,7 @@ The page has a **preview**: enter an image id and try the unsaved settings on it
 
 ## Body Quiz
 
-A game in the navbar (**Body Quiz**, route `/body-quiz`; laid out for wide screens, 16:9 and 21:9, and for phones): body parts cut out of your pictures by NudeNet's boxes, and you name the performer. It works whether Beta Safe is on or off, but needs Stash opened on port 9998 like the rest of the plugin.
+A game behind the gamepad icon in the navbar (route `/body-quiz`; laid out for wide screens, 16:9 and 21:9, and for phones): body parts cut out of your pictures by NudeNet's boxes, and you name the performer. It works whether Beta Safe is on or off, but needs Stash opened on port 9998 like the rest of the plugin.
 
 - **Which pictures:** an image counts for a part only when it's clear whose part it is. Breasts, pussy, cock and male chest need exactly one tagged performer of that gender; feet, armpits, ass, anus and belly need exactly one tagged performer (or, as an option, one per gender). Pictures where NudeNet sees more faces than tagged performers are skipped. The *Play* page shows how many pictures and performers each preset can use.
 - **Modes:** Who's this? (choices or typed name, with or without autocomplete), Match-up, Find theirs, Training (Leitner flashcards for weak spots), Zoom-out, Odd one out, Same or not?, and the Strip round. Time attack and Sudden death can wrap the quiz modes.
@@ -102,6 +102,7 @@ A game in the navbar (**Body Quiz**, route `/body-quiz`; laid out for wide scree
 
 ## Notes and limits
 
+- Performers, galleries and groups without a picture of their own show Stash's silhouette unchanged. A picture you add later is checked before it is shown.
 - Opening Stash directly on port 9999 bypasses the helper. With Beta Safe on, the plugin then blurs all pictures with CSS as a safety net, and the switch offers to move you to port 9998. Beta Safe is a viewing mode, not access control.
 - Video frames are not censored. Videos are only hidden until you reveal them.
 - Animated or video "images" (GIF, WebM) are shown as their censored thumbnail.
@@ -114,7 +115,7 @@ plugins/beta-safe/
   beta-safe.yml          plugin manifest (UI + Tasks-page triggers)
   task.py                Stash task → helper job (stdlib only)
   setup.sh               one-time root setup (venv, model, systemd unit)
-  ui/                    beta-safe.js / beta-safe.css (navbar toggle, settings page, video gate)
+  ui/                    beta-safe.js / beta-safe.css (navbar icon, settings, video gate)
                          body-quiz.js / body-quiz.css (the game, story editor, effects)
   helper/run.sh          systemd entry: syncs requirements, starts the helper
   helper/beta_safe_helper/

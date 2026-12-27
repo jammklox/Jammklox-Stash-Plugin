@@ -44,7 +44,9 @@ Notes from building the plugins in this repo against **Stash v0.32**. Where a no
   - Use `/erome-nudostar` or `/beta-safe` style paths instead.
 - **Navbar:**
   - `patch.before("MainNavBar.MenuItems", props => [newProps])` adds a menu entry.
-  - `patch.before("MainNavBar.UtilityItems", …)` adds to the right-hand icon area.
+  - `patch.before("MainNavBar.UtilityItems", …)` adds to the right-hand icon area. Stash renders that area twice (bar and phone menu) and hides one copy through `.nav-utility`, so never put Bootstrap's `d-*` classes (`!important`) on such an item.
+- **Own settings UI:** `patch.instead("PluginSettings", …)` can add anything to a plugin's block under *Settings → Plugins* (check `props.pluginID`). The tabs on the left of the settings page are fixed.
+- **Pictures of performers without a picture** are an SVG silhouette (`image/svg+xml`), which PIL and OpenCV cannot read.
   - Keep a DOM fallback in case a patch name disappears in a future version.
 - **`patch.instead(name, fn)`:**
   - `fn` receives the original render arguments, with `next` as the **last** argument. Use `args.pop()`.

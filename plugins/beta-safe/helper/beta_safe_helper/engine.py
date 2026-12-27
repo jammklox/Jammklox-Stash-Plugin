@@ -22,6 +22,21 @@ def _sha(data):
     return hashlib.sha1(data).hexdigest()[:16]
 
 
+def is_placeholder(kind, data):
+    """Stash's built-in silhouette for performers, galleries ... without a picture.
+
+    It is a small SVG, which Pillow cannot read and which holds nothing to censor. An SVG that
+    embeds or links a picture is not one, and images of the library never are.
+    """
+    if kind == "image" or not data or len(data) > 200000:
+        return False
+    head = bytes(data[:1000]).lstrip(b"\xef\xbb\xbf \t\r\n").lower()
+    if not head.startswith((b"<svg", b"<?xml", b"<!--", b"<!doctype svg")):
+        return False
+    low = bytes(data).lower()
+    return b"<svg" in low and not any(x in low for x in (b"<image", b"<foreignobject", b"<script", b"data:"))
+
+
 class Engine:
     def __init__(self, config, db, stash):
         self.config = config
@@ -165,6 +180,9 @@ class Engine:
             row = self.db.media(kind, mid)
             if row and row["source_sha"] == sha and row["model"] == self.model_name and row["dets"] is not None:
                 self.db.mark_unchanged(kind, mid)
+            elif is_placeholder(kind, src):
+                # nothing to detect; width 0 marks it, so a real picture set later is detected first
+                self.db.store_detection(kind, mid, sha, self.model_name, 0, 0, [])
             else:
                 width, height, dets = await self._run(worker.detect, self.model_path, src)
                 self.db.store_detection(kind, mid, sha, self.model_name, width, height, dets)
@@ -309,9 +327,11 @@ class Engine:
         max_side = s["full_max_side"] if full else 0
         row = self.db.media(kind, mid)
         thumb_data = None
-        if row is None or row["dets"] is None:
+        if row is None or row["dets"] is None or row["width"] == 0:
             try:
                 thumb_data = await self.stash.fetch_source(kind, mid)
+                if is_placeholder(kind, thumb_data):
+                    return thumb_data, None
                 row = await asyncio.wait_for(asyncio.shield(self.detect_item(kind, mid, thumb_data)),
                                              INLINE_TIMEOUT)
             except asyncio.TimeoutError:

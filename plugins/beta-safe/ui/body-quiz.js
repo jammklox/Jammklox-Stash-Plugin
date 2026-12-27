@@ -1307,14 +1307,16 @@
     }
     PA.register.route(ROUTE, Page);
     try {
-      PA.patch.before("MainNavBar.MenuItems", function (props) {
-        var link = React.createElement("div",
-          { key: "bq-nav", className: "col-4 col-sm-3 col-md-2 col-lg-auto nav-link", "data-bq-nav": "1" },
-          React.createElement("a", {
-            href: ROUTE, onClick: goTo,
-            className: "minimal p-4 p-xl-2 d-flex d-xl-inline-block flex-column justify-content-between align-items-center btn btn-primary"
-          }, React.createElement("span", null, NAV_LABEL)));
-        return [Object.assign({}, props, { children: [].concat(props.children || [], [link]) })];
+      // a small icon next to the Beta Safe switch
+      var lib = PA.libraries || {};
+      var icon = (lib.FontAwesomeSolid || {}).faGamepad;
+      var FA = lib.ReactFontAwesome && lib.ReactFontAwesome.FontAwesomeIcon;
+      PA.patch.before("MainNavBar.UtilityItems", function (props) {
+        var link = React.createElement("a", {
+          key: "bq-nav", "data-bq-nav": "1", href: ROUTE, onClick: goTo, title: NAV_LABEL, "aria-label": NAV_LABEL,
+          className: "nav-utility btn minimal bq-nav"
+        }, FA && icon ? React.createElement(FA, { icon: icon }) : "🎮");
+        return [Object.assign({}, props, { children: [link].concat(props.children || []) })];
       });
     } catch (e) { console.warn("Body Quiz: nav patch failed", e); }
     return true;

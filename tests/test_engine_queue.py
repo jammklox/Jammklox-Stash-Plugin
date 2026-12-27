@@ -11,7 +11,7 @@ import sys
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "plugins", "beta-safe", "helper"))
 
 from beta_safe_helper.db import DB  # noqa: E402
-from beta_safe_helper.engine import Engine  # noqa: E402
+from beta_safe_helper.engine import Engine, is_placeholder  # noqa: E402
 
 
 class ListStash:
@@ -118,3 +118,48 @@ def test_first_listing_goes_to_backlog_later_changes_to_queue(tmp_path):
         assert counts == {"backlog": 5, "pending": 1}
 
     asyncio.run(run())
+
+
+SVG = b'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><path d="M0 0h10v10z"/></svg>'
+
+
+class PictureStash(ListStash):
+    def __init__(self, data):
+        super().__init__([])
+        self.data = data
+
+    async def fetch_source(self, kind, mid, full=False):
+        return self.data
+
+
+def test_silhouette_counts_as_done_and_real_picture_is_detected_later(tmp_path):
+    async def run():
+        stash = PictureStash(SVG)
+        db, eng = make_engine(tmp_path, stash)
+        eng.config.cache_dir = str(tmp_path / "cache")
+        calls = []
+
+        async def fake_run(fn, *args):
+            calls.append(fn.__name__)
+            return (100, 200, [{"label": "x"}]) if fn.__name__ == "detect" else b"censored"
+
+        eng._run = fake_run
+        await eng._bg_one(("performer", 1))
+        row = db.media("performer", 1)
+        assert (row["status"], row["width"], calls) == ("done", 0, [])
+        assert await eng.censored("performer", 1) == (SVG, None)
+        stash.data = b"\xff\xd8 a real jpeg"          # picture added, not yet reported by a poll
+        path, key = await eng.censored("performer", 1)
+        assert calls == ["detect", "render_censored"] and key
+        with open(path, "rb") as fh:
+            assert fh.read() == b"censored"
+
+    asyncio.run(run())
+
+
+def test_placeholder_never_matches_pictures():
+    assert is_placeholder("performer", SVG)
+    assert not is_placeholder("image", SVG)            # library images are always checked
+    assert not is_placeholder("performer", SVG.replace(b"<path", b'<image href="/x.jpg"/><path'))
+    assert not is_placeholder("performer", b"\xff\xd8\xff\xe0 <svg")
+    assert not is_placeholder("performer", b"")

@@ -194,7 +194,8 @@ stickers/censor/               Beta Safe "sticker" effect (≤1024 px)
 
 ### UI (`ui/beta-safe.js`)
 
-- **Navbar** (`MainNavBar.UtilityItems`): the toggle sets the cookie and reloads; ⚙ opens `/beta-safe`.
+- **Navbar** (`MainNavBar.UtilityItems`): one shield icon that sets the cookie and reloads (right-click opens `/beta-safe`), and the Body Quiz icon. Below 1200 px Stash moves these icons into the menu; CSS keeps the shield in the bar.
+- **Settings** (`patch.instead("PluginSettings")` for `pluginID === "beta-safe"`): the same page component as `/beta-safe`, with the tabs Status, Presets and Settings, above Stash's own rows for the plugin.
 - **Settings page:** cards for status (`/status`), presets (editor plus `POST /preview` for unsaved settings) and settings. Built with a small DOM helper `h()`. Note that `append(el, child)` takes **one** child or an array.
 - **`ScenePlayer` gate** (`patch.instead`): shows the censored cover until "Reveal". The original player is rendered as its own component (see lessons learned).
 - **Body classes:**

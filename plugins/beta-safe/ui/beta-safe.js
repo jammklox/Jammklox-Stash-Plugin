@@ -1,13 +1,14 @@
 /* Beta Safe - Stash UI (plain JS, no build step).
  *
  * The censoring itself happens in the Beta Safe helper (a proxy in front of
- * Stash). This file only adds: the navbar toggle (cookie), the settings /
- * preset page, the "reveal video" gate on the scene player and a CSS safety
+ * Stash). This file only adds: the navbar toggle (cookie), the settings
+ * (inside Settings > Plugins > Beta Safe, and as a page), the "reveal video" gate on the scene player and a CSS safety
  * net when Stash is opened without the helper.
  */
 (function () {
   "use strict";
 
+  var PLUGIN_ID = "beta-safe";
   var ROUTE = "/beta-safe";
   var API = "/beta-safe-api/";
   var COOKIE = "beta_safe";
@@ -46,6 +47,7 @@
     if (type.indexOf("image/") === 0) return res.blob();
     if (type.indexOf("json") < 0) throw new Error("NO_HELPER");
     var json = await res.json();
+    if (res.status === 401) throw new Error("Your Stash login has expired. Reload the page and log in again.");
     if (!res.ok) throw new Error(json.error || ("HTTP " + res.status));
     return json;
   }
@@ -123,9 +125,14 @@
   function pretty(label) { return label.toLowerCase().replace(/_/g, " "); }
 
   // ------------------------------------------------------- settings page
-  var P = { root: null, presets: [], labels: [], editing: null, msg: null, timer: null, previewUrl: null };
+  var P = { root: null, embedded: false, tab: "status", presets: [], labels: [], editing: null, msg: null, timer: null, previewUrl: null };
+  var TABS = [["status", "Status", statusCard], ["presets", "Presets", presetCard], ["settings", "Settings", settingsCard]];
 
-  function flash(kind, text) { P.msg = { kind: kind, text: text }; render(); }
+  function flash(kind, text) {
+    if (text === "NO_HELPER") text = "The Beta Safe helper does not answer. Is it running? (sudo systemctl status beta-safe)";
+    P.msg = { kind: kind, text: text };
+    render();
+  }
 
   async function loadAll() {
     try {
@@ -149,7 +156,7 @@
   function render() {
     if (!P.root) return;
     clear(P.root);
-    append(P.root, h("h2", {}, "Beta Safe"));
+    if (!P.embedded) append(P.root, h("h2", {}, "Beta Safe"));
     if (P.msg) {
       append(P.root, h("div", { class: "alert alert-" + (P.msg.kind === "error" ? "danger" : "success") }, P.msg.text));
     }
@@ -162,7 +169,14 @@
       return;
     }
     if (!helper.status) { append(P.root, h("p", {}, "Loading...")); return; }
-    append(P.root, [statusCard(), presetCard(), settingsCard()]);
+    append(P.root, h("ul", { class: "nav nav-tabs bs-tabs", role: "tablist" }, TABS.map(function (t) {
+      return h("li", { class: "nav-item" }, h("a", {
+        class: "nav-link" + (P.tab === t[0] ? " active" : ""), href: "#", role: "tab",
+        "aria-selected": P.tab === t[0] ? "true" : "false",
+        onclick: function (ev) { ev.preventDefault(); P.tab = t[0]; P.msg = null; render(); }
+      }, t[1]));
+    })));
+    append(P.root, TABS.filter(function (t) { return t[0] === P.tab; })[0][2]());
   }
 
   function statusCard() {
@@ -201,7 +215,6 @@
     }
 
     return h("div", { class: "card bs-card" },
-      h("div", { class: "card-header" }, "Status"),
       h("div", { class: "card-body" },
         warn.map(function (w) { return h("div", { class: "alert alert-warning" }, w); }),
         h("p", {}, "Helper " + st.version + " - model " + st.model + " - " + st.workers + " worker(s)" +
@@ -289,7 +302,6 @@
     }
 
     return h("div", { class: "card bs-card" },
-      h("div", { class: "card-header" }, "Presets"),
       h("div", { class: "card-body" },
         h("div", { class: "bs-row" }, h("label", {}, "Edit preset "), picker,
           ed.id === active ? h("span", { class: "badge badge-success ml-2" }, "active") :
@@ -303,10 +315,10 @@
           h("label", { class: "ml-3" }, "Shape "), sel(ed.shape, [["ellipse", "Ellipse (soft edge)"], ["rect", "Rectangle"]], function (v) { ed.shape = v; }),
           h("label", { class: "ml-3", title: "What happens when nothing matching the rules was detected (NudeNet can miss things)" }, "Nothing detected "),
           sel(ed.fallback, [["none", "show as is"], ["light", "light blur of whole picture"], ["full", "hide whole picture"]], function (v) { ed.fallback = v; })),
-        h("table", { class: "table table-sm bs-table bs-rules" },
+        h("div", { class: "bs-scroll" }, h("table", { class: "table table-sm bs-table bs-rules" },
           h("thead", {}, h("tr", {}, h("th", {}, "Body part"), h("th", {}, "Effect"), h("th", { title: "1-100" }, "Strength"),
             h("th", { title: "Box enlarged by this percentage" }, "Padding %"), h("th", { title: "Minimum NudeNet confidence" }, "Min. score"), h("th", {}, "Color"))),
-          h("tbody", {}, rows)),
+          h("tbody", {}, rows))),
         h("p", { class: "text-muted small" }, "Zoom (bulge): the area is magnified like under a lens - strength = how much (1.3x to 4x in the middle); a padding of 50 % or more gives it room. " +
           "Sticker: a sticker covers the area - upload your own under Body Quiz → Stickers & effects → Censor stickers (otherwise a pink heart); strength = blur under the sticker's transparent parts."),
         h("div", { class: "bs-row" },
@@ -350,7 +362,6 @@
           onchange: function (ev) { s[key] = type === "number" ? parseFloat(ev.target.value) : ev.target.value; } }));
     }
     return h("div", { class: "card bs-card" },
-      h("div", { class: "card-header" }, "Settings"),
       h("div", { class: "card-body" },
         h("h6", {}, "While Beta Safe is on"),
         check("preview_uncensored", "Allow uncensored animated image previews"),
@@ -387,22 +398,33 @@
     render();
   }
 
-  function mountPage(el) {
+  function mountPage(el, embedded) {
     P.root = el;
+    P.embedded = !!embedded;
     P.editing = null;
+    P.msg = null;
     render();
     loadAll();
     clearInterval(P.timer);
     P.timer = setInterval(function () {
-      // only refresh the numbers, never while the user is typing
-      if (document.activeElement && P.root && P.root.contains(document.activeElement) &&
-          /INPUT|SELECT|TEXTAREA/.test(document.activeElement.tagName)) return;
+      // only the status numbers change by themselves; skip while collapsed or hidden
+      if (!P.root || P.tab !== "status" || document.hidden || !P.root.offsetParent) return;
       api("status").then(function (st) {
         helper.status = st;
-        var card = P.root && P.root.querySelector(".bs-card");
-        if (card) card.replaceWith(statusCard());
+        var card = P.tab === "status" && P.root && P.root.querySelector(".bs-card");
+        if (!card) return;
+        var open = card.querySelector("details[open]");
+        var next = statusCard();
+        if (open && next.querySelector("details")) next.querySelector("details").open = true;
+        card.replaceWith(next);
       }).catch(function () {});
     }, 5000);
+  }
+
+  function unmountPage(el) {
+    if (P.root !== el) return;     // another mount already took over
+    P.root = null;
+    clearInterval(P.timer);
   }
 
   // ------------------------------------------------------- react pieces
@@ -412,18 +434,40 @@
     var React = PA.React;
     var e = React.createElement;
 
-    // settings page
-    function Page() {
+    // the settings: a page of its own (direct link) and embedded in Stash's settings
+    function Page(p) {
       var ref = React.useRef(null);
       React.useEffect(function () {
-        if (ref.current) mountPage(ref.current);
-        return function () { P.root = null; clearInterval(P.timer); };
+        var el = ref.current;
+        if (el) mountPage(el, p.embedded);
+        return function () { unmountPage(el); };
       }, []);
-      return e("div", { ref: ref, className: "bs-page container-fluid" });
+      return e("div", { ref: ref, className: p.embedded ? "bs-page bs-embedded" : "bs-page container-fluid" });
     }
-    PA.register.route(ROUTE, Page);
+    PA.register.route(ROUTE, function () { return e(Page, { embedded: false }); });
 
-    // navbar toggle
+    // Settings > Plugins > Beta Safe. The original rows get their own component, so their
+    // hooks never mix with ours.
+    function Original(p) { return p.next.apply(null, p.args); }
+    try {
+      PA.patch.instead("PluginSettings", function () {
+        var args = Array.prototype.slice.call(arguments);
+        var next = args.pop();
+        if (typeof next !== "function") return null;
+        var original = e(Original, { key: "original", next: next, args: args });
+        if (!args[0] || args[0].pluginID !== PLUGIN_ID) return original;
+        return e(React.Fragment, null, e(Page, { key: "beta-safe", embedded: true }), original);
+      });
+    } catch (err) { console.warn("Beta Safe: settings patch failed", err); }
+
+    // navbar: one small icon, grey = off, pink = on, yellow = on but the helper is missing
+    function NavIcon() {
+      var lib = PA.libraries || {};
+      var solid = lib.FontAwesomeSolid || {};
+      var icon = solid.faShieldHalved || solid.faShieldAlt || solid.faShield;
+      var FA = lib.ReactFontAwesome && lib.ReactFontAwesome.FontAwesomeIcon;
+      return FA && icon ? e(FA, { icon: icon }) : e("span", { className: "bs-dot" });
+    }
     function Toggle() {
       var st = React.useState(0);
       React.useEffect(function () {
@@ -433,17 +477,15 @@
       }, []);
       var on = isOn();
       var warn = on && helper.checked && !helper.present;
-      return e("div", { className: "bs-nav" },
-        e("button", {
-          className: "btn minimal bs-toggle " + (on ? "bs-toggle-on" : "bs-toggle-off") + (warn ? " bs-toggle-warn" : ""),
-          title: on ? (warn ? "Beta Safe is on, but this page is not served by the helper - only a CSS blur protects it" :
-            "Beta Safe is on - click to show originals") : "Beta Safe is off - click to censor",
-          onClick: toggle
-        }, e("span", { className: "bs-dot" }), "Beta Safe" + (on ? " ON" : " OFF")),
-        e("a", {
-          className: "btn minimal bs-gear", href: ROUTE, title: "Beta Safe settings",
-          onClick: function (ev) { ev.preventDefault(); go(ROUTE); }
-        }, "⚙"));
+      var title = (on ? (warn ? "Beta Safe is on, but this page does not come from the helper: only a blur protects it" :
+        "Beta Safe is on - click to show originals") : "Beta Safe is off - click to censor") +
+        "\nSettings: right-click, or Settings > Plugins > Beta Safe";
+      return e("button", {
+        type: "button", title: title, "aria-label": "Beta Safe", "aria-pressed": on,
+        className: "nav-utility btn minimal bs-toggle " + (warn ? "bs-toggle-warn" : on ? "bs-toggle-on" : "bs-toggle-off"),
+        onClick: toggle,
+        onContextMenu: function (ev) { ev.preventDefault(); go(ROUTE); }
+      }, e(NavIcon));
     }
     try {
       PA.patch.before("MainNavBar.UtilityItems", function (props) {
@@ -465,7 +507,7 @@
         return function () { listeners = listeners.filter(function (f) { return f !== fn; }); };
       }, []);
       // the original player gets its own component, so its hooks never mix with ours
-      if (!blocked) return e(Player, { next: p.next, args: p.args });
+      if (!blocked) return e(Original, { next: p.next, args: p.args });
       return e("div", { className: "bs-gate" },
         e("img", { className: "bs-gate-img", src: scene.paths && scene.paths.screenshot, alt: "" }),
         e("div", { className: "bs-gate-box" },
@@ -474,7 +516,6 @@
           e("button", { className: "btn btn-secondary mt-2", onClick: function () { reveal(id); st[1](function (x) { return x + 1; }); } },
             "Reveal video (uncensored)")));
     }
-    function Player(p) { return p.next.apply(null, p.args); }
     try {
       PA.patch.instead("ScenePlayer", function () {
         // arguments: the original render arguments, then `next`
