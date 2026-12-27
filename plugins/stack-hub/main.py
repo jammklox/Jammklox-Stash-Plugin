@@ -19,7 +19,7 @@ import sources  # noqa: E402
 from access import Access  # noqa: E402
 from stash_api import PLUGIN_ID, Stash, StashError  # noqa: E402
 
-VERSION = "0.1.0"
+VERSION = "0.1.1"
 
 
 def data_dir(settings, config_dir):

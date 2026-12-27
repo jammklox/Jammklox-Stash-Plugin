@@ -1,6 +1,6 @@
 name: Stack Hub
 description: One page for everything around Stash - downloads and stuck imports (qBittorrent, Whisparr), indexer errors (Prowlarr), VPN exit IP, disk space, backups, SMART and containers. Also bundles the links of other plugins in one "Tools" menu. Read-only, needs no extra Python packages.
-version: 0.1.0
+version: 0.1.1
 url: https://github.com/jammklox/Jammklox-Stash-Plugin
 
 exec:

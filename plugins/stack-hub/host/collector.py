@@ -38,8 +38,10 @@ def smart():
         scan = []
     for dev in scan:
         try:
+            # --scan calls SATA disks "scsi", and with "-d scsi" there are no SMART values: let smartctl detect it
+            kind = "auto" if dev["type"] == "scsi" else dev["type"]
             # -n standby: never wake a sleeping disk
-            d = json.loads(run("smartctl", "-j", "-n", "standby", "-i", "-H", "-A", "-d", dev["type"], dev["name"]) or "{}")
+            d = json.loads(run("smartctl", "-j", "-n", "standby", "-i", "-H", "-A", "-d", kind, dev["name"]) or "{}")
         except (ValueError, KeyError):
             continue
         if "smart_status" not in d:
