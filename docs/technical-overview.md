@@ -280,7 +280,7 @@ UI (ui/image-duplicates.js, route /image-duplicates)
 - Data folder `<config>/plugin_data/image-duplicate-checker/`. Deleting `results.json` resets the page, and deleting `ignored.json` forgets the "not duplicates" decisions.
 - Grouping without Stash: `python tests/test_image_duplicates.py` (`DUP_BENCH_N=240000` for a benchmark).
 
-## Stack Hub (`stack-hub`)
+## 4. Stack Hub (`stack-hub`)
 
 Read-only status page `/stack-hub` for the services around Stash. Stdlib only.
 
@@ -296,3 +296,9 @@ Read-only status page `/stack-hub` for the services around Stash. Stdlib only.
 - **Tools menu:** the links stay in the DOM and are hidden with `:has(> a[href=…])`, so other plugins need no change. The choice is the plugin setting `toolLinks`. `configurePlugin` replaces the whole map, so read it first.
 - **The collector is copied to `/usr/local/lib/stack-hub`** (root-owned): Stash's user can write to the plugin folder, and must not decide what runs as root. The result is written with the rights of the folder's owner. After an update of the collector, run `install.sh` again.
 - **Tests:** `tests/test_stack_hub.py` with the fake services in `tests/fake_stack.py`.
+
+## 5. Stash AI, local fork (`stashai-local`)
+
+- `stashai-local.js` is the compiled plugin from stashapp/CommunityScripts (AGPL-3.0). Only two places differ, both marked "Changed from the original": the server address (`http://<host of the page>:7860`) and `gradioCall`. To take over a new upstream version, apply these two changes again.
+- `server/server.py`: `POST /tags` and `/markers`, one inference at a time (lock), batches of 8, answers readable only for pages of the same host (`Origin` check). The model comes from a pinned revision with a hash check in the `Dockerfile` and is never committed (no licence stated).
+- Tests: `tests/test_stashai_server.py` (fake model).

@@ -10,6 +10,7 @@ Stash → **Settings → Plugins → Available Plugins → Add Source**, URL `ht
 | [Beta Safe](plugins/beta-safe/README.md) | censors thumbnails and images with NudeNet, switchable with a navbar toggle (needs a one-time `sudo bash setup.sh` for its helper service) |
 | [Image Duplicate Checker](plugins/image-duplicate-checker/README.md) | finds duplicate and near-duplicate images by phash, merges their metadata into the best copy and deletes the rest – like Stash's scene duplicate checker, fast enough for hundreds of thousands of images |
 | [Stack Hub](plugins/stack-hub/README.md) | one page for the services around Stash (qBittorrent, Whisparr, Prowlarr, VPN, disks, backups), plus a "Tools" menu for plugin links |
+| [Stash AI (local)](plugins/stashai-local/README.md) | suggests tags and markers from a scene's sprites, with a model server in your own network (fork of the community plugin) |
 
 ## Erome & NudoStar Importer
 
