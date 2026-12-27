@@ -1,0 +1,15 @@
+name: Stash AI (local)
+# requires: CommunityScriptsUILibrary
+description: Suggests tags and markers for a scene from its sprites, with a model server in your own network. Fork of "Stash AI", which sends the sprites to a public server. Disable the original.
+version: 0.1.0
+url: https://github.com/jammklox/Jammklox-Stash-Plugin
+ui:
+  requires:
+    - CommunityScriptsUILibrary
+  javascript:
+    - stashai-local.js
+  css:
+    - stashai-local.css
+  csp:
+    connect-src:
+      - "http://*:7860"

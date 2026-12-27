@@ -14,10 +14,12 @@ from aiohttp import web
 
 from . import presets as P
 from .config import read_version
+from .engine import is_placeholder
 from .stash import StashError
 
 log = logging.getLogger("beta-safe")
 
+SVG_CSP = "default-src 'none'; style-src 'unsafe-inline'; sandbox"   # like Stash itself
 COOKIE = "beta_safe"
 REVEAL_COOKIE = "beta_safe_reveal"
 API = "/beta-safe-api/"
@@ -202,6 +204,10 @@ class Server:
     def _img(data):
         if not data:
             return web.Response(status=204, headers=_nocache())
+        if is_placeholder("", data):         # Stash's silhouette for "no picture"
+            return web.Response(body=data, content_type="image/svg+xml",
+                                headers=dict(_nocache(), **{"X-Beta-Safe": "placeholder",
+                                                            "Content-Security-Policy": SVG_CSP}))
         return web.Response(body=data, content_type="image/jpeg",
                             headers=dict(_nocache(), **{"X-Beta-Safe": "obscured"}))
 

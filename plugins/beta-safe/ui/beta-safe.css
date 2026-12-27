@@ -1,12 +1,14 @@
 /* Beta Safe */
 
-/* navbar toggle */
-.bs-nav { display: inline-flex; align-items: center; margin-right: .25rem; }
-.bs-toggle { display: inline-flex; align-items: center; gap: .4rem; font-weight: 600; white-space: nowrap; }
-.bs-dot { width: .65rem; height: .65rem; border-radius: 50%; background: #6c757d; display: inline-block; }
-.bs-toggle-on .bs-dot { background: #e83e8c; box-shadow: 0 0 .4rem #e83e8c; }
-.bs-toggle-warn .bs-dot { background: #ffc107; box-shadow: 0 0 .4rem #ffc107; }
-.bs-gear { padding-left: .3rem; padding-right: .3rem; }
+/* navbar toggle: one icon */
+.bs-toggle { display: inline-flex; align-items: center; justify-content: center; }
+/* Stash moves these icons into the menu on small screens; the switch stays in the bar */
+.navbar-buttons > .nav-utility.bs-toggle { display: flex !important; }
+@media (max-width: 1199.98px) { .navbar-collapse .bs-toggle { display: none !important; } }
+.bs-toggle.bs-toggle-off { color: #8a9ba8; }
+.bs-toggle.bs-toggle-on, .bs-toggle.bs-toggle-on:hover { color: #e83e8c; }
+.bs-toggle.bs-toggle-warn, .bs-toggle.bs-toggle-warn:hover { color: #ffc107; }
+.bs-dot { width: .8rem; height: .8rem; border-radius: 50%; background: currentColor; display: inline-block; }
 
 /* While Beta Safe is on: no hover video previews (the helper also blocks them) */
 body.bs-on .scene-card-preview-video,
@@ -34,6 +36,13 @@ body.bs-on.bs-nohelper .bs-page img { filter: none !important; }
 /* settings page */
 .bs-page { max-width: 1100px; padding-top: 1rem; padding-bottom: 3rem; }
 .bs-card { margin-bottom: 1rem; }
+.bs-tabs { margin-bottom: 1rem; }
+.bs-scroll { overflow-x: auto; }
+/* inside Settings > Plugins */
+.bs-embedded { max-width: none; padding: 1rem 1.5rem 1rem 2.5rem; }
+.bs-embedded .bs-card { background: transparent; border: 0; box-shadow: none; margin-bottom: 0; }
+.bs-embedded .bs-card > .card-body { padding: 0; }
+@media (max-width: 575.98px) { .bs-embedded { padding-left: 1rem; padding-right: 1rem; } }
 .bs-row { display: flex; flex-wrap: wrap; align-items: center; gap: .35rem; margin-bottom: .5rem; }
 .bs-row label { margin: 0; }
 .bs-inline, .bs-row select.form-control { width: auto; display: inline-block; min-width: 6rem; }

@@ -194,7 +194,8 @@ stickers/censor/               Beta Safe "sticker" effect (≤1024 px)
 
 ### UI (`ui/beta-safe.js`)
 
-- **Navbar** (`MainNavBar.UtilityItems`): the toggle sets the cookie and reloads; ⚙ opens `/beta-safe`.
+- **Navbar** (`MainNavBar.UtilityItems`): one shield icon that sets the cookie and reloads (right-click opens `/beta-safe`), and the Body Quiz icon. Below 1200 px Stash moves these icons into the menu; CSS keeps the shield in the bar.
+- **Settings** (`patch.instead("PluginSettings")` for `pluginID === "beta-safe"`): the same page component as `/beta-safe`, with the tabs Status, Presets and Settings, above Stash's own rows for the plugin.
 - **Settings page:** cards for status (`/status`), presets (editor plus `POST /preview` for unsaved settings) and settings. Built with a small DOM helper `h()`. Note that `append(el, child)` takes **one** child or an array.
 - **`ScenePlayer` gate** (`patch.instead`): shows the censored cover until "Reveal". The original player is rendered as its own component (see lessons learned).
 - **Body classes:**
@@ -278,3 +279,26 @@ UI (ui/image-duplicates.js, route /image-duplicates)
 - Stash log prefix `[Plugin / Image Duplicate Checker]`: loaded image counts, timings and every merge/delete.
 - Data folder `<config>/plugin_data/image-duplicate-checker/`. Deleting `results.json` resets the page, and deleting `ignored.json` forgets the "not duplicates" decisions.
 - Grouping without Stash: `python tests/test_image_duplicates.py` (`DUP_BENCH_N=240000` for a benchmark).
+
+## 4. Stack Hub (`stack-hub`)
+
+Read-only status page `/stack-hub` for the services around Stash. Stdlib only.
+
+| File | Content |
+|---|---|
+| `main.py` | modes `status`, `setup`, `setup_save` (raw interface, one process per call) |
+| `sources.py` | one reader per service, all at the same time, 6 s timeout; `problems()` builds the list at the top. Redirects are not followed, so a key never reaches another host |
+| `access.py` | addresses and keys in `plugin_data/stack-hub/access.json` (mode 600, file lock, atomic write). The browser only learns which values are set. A new address drops the stored key |
+| `host/collector.py`, `host/install.sh` | root systemd timer (15 min) that writes `host.json`: SMART, containers, backup age, failed units, restart needed, optional ntfy push |
+| `ui/stack-hub.js` | page, setup, `Tools` menu (`MainNavBar.MenuItems`) |
+
+- **A wrong qBittorrent password is tried only once** (`rejected` flag): qBittorrent bans an address after 5 failed logins, and the page polls every 20 s.
+- **Tools menu:** the links stay in the DOM and are hidden with `:has(> a[href=…])`, so other plugins need no change. The choice is the plugin setting `toolLinks`. `configurePlugin` replaces the whole map, so read it first.
+- **The collector is copied to `/usr/local/lib/stack-hub`** (root-owned): Stash's user can write to the plugin folder, and must not decide what runs as root. The result is written with the rights of the folder's owner. After an update of the collector, run `install.sh` again.
+- **Tests:** `tests/test_stack_hub.py` with the fake services in `tests/fake_stack.py`.
+
+## 5. Stash AI, local fork (`stashai-local`)
+
+- `stashai-local.js` is the compiled plugin from stashapp/CommunityScripts (AGPL-3.0). Only two places differ, both marked "Changed from the original": the server address (`http://<host of the page>:7860`) and `gradioCall`. To take over a new upstream version, apply these two changes again.
+- `server/server.py`: `POST /tags` and `/markers`, one inference at a time (lock), batches of 8, answers readable only for pages of the same host (`Origin` check). The model comes from a pinned revision with a hash check in the `Dockerfile` and is never committed (no licence stated).
+- Tests: `tests/test_stashai_server.py` (fake model).
