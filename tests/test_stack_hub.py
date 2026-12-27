@@ -144,7 +144,8 @@ def test_collector(tmp_path, monkeypatch):
     def run(*cmd):
         if cmd[0] == "smartctl":
             if "--scan" in cmd:
-                return json.dumps({"devices": [{"name": "/dev/sda", "type": "sat"}, {"name": "/dev/sdb", "type": "sat"}]})
+                return json.dumps({"devices": [{"name": "/dev/sda", "type": "scsi"}, {"name": "/dev/sdb", "type": "sat"}]})
+            assert cmd[-3:-1] != ("-d", "scsi")  # what smartctl --scan says about SATA disks
             if cmd[-1] == "/dev/sdb":
                 return json.dumps({"power_mode": "STANDBY"})
             return json.dumps({"smart_status": {"passed": True}, "power_on_time": {"hours": 5}, "temperature": {"current": 30},
