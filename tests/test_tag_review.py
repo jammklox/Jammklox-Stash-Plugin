@@ -38,9 +38,10 @@ def test_never_suggested():
 
 
 def test_what_can_be_allowed():
-    for name in ("Candid", "my candid", "Amateur", "4K", "Softcore"):
+    for name in ("Candid", "my candid", "Amateur", "4K", "Softcore", "Asian", "Latina", "Ebony", "MILF", "Mature", "Wife", "Mom", "Stepmom",
+                 "Girlfriend", "Trans", "Gay", "College"):
         assert recipes.why_never(name) in ("who", "work") and recipes.can_allow(name), name
-    for name in ("Teen", "Asian", "Wife", "Girlfriend", "Trans", "Teen Candid", "candid 18 years old", "Young Amateur"):
+    for name in ("Teen", "18 years old", "Schoolgirl", "Loli", "Preteen", "Barely Legal", "Little Girl", "Teen Candid", "Asian Teen", "Young Amateur"):
         assert recipes.why_never(name) == "locked" and not recipes.can_allow(name), name
     assert not recipes.can_allow("Candid", ["schoolgirl"]) and recipes.can_allow("Candid", ["street photo"])
 
