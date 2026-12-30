@@ -134,7 +134,7 @@ class LookEngine:
         """(row, error or None, result)"""
         head, pay = await self._read()
         if head.get("ref") is not None:
-            return None, head.get("err"), (head["ref"], np.frombuffer(pay, "<f2") if head.get("n") else None)
+            return None, head.get("err"), (head["ref"], np.frombuffer(pay, "<f2") if head.get("n") else None, head.get("box"))
         self.jobs.pop(head["row"], None)
         if head.get("err"):
             return head["row"], head["err"], None
@@ -558,7 +558,7 @@ class Scan:
     async def _references(self, o, s, errand):
         """Profile pictures that are new or changed. All of them at once (after the installation) are left to a scan."""
         self.refs = False
-        lst = await asyncio.to_thread(self.svc.missing_references)
+        lst = await asyncio.to_thread(self.svc.missing_references, not errand)
         if not lst or not self.svc.settings["faces"] or errand and len(lst) > 60:
             return
         eng = LookEngine(self.svc, o)
@@ -573,8 +573,8 @@ class Scan:
                 for pid, img in lst[i:i + 20]:
                     await eng.reference(pid, img)
                 for _ in lst[i:i + 20]:
-                    _, err, (pid, e) = await asyncio.wait_for(eng.next(), 120)
-                    await self.svc.got_reference(pid, e, err)
+                    _, err, res = await asyncio.wait_for(eng.next(), 120)
+                    await self.svc.got_reference(*res, err)
         finally:
             await eng.stop()
         await self.svc.slow(self.svc.people.rebuild)

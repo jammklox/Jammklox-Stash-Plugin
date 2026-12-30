@@ -575,6 +575,57 @@ def test_people_tab():
         asyncio.run(go(d))
 
 
+def test_what_performers_look_like():
+    async def go(d):
+        rng = np.random.default_rng(0)
+        _models(d, rng)
+        S = FakeStash(30)
+        S.perf.update({3: {"name": "Cleo", "img": b"x"}, 4: {"name": "Dora", "img": None}, 5: {"name": "Eve", "img": b"x"}})
+        for i in (1, 2, 3, 4):
+            S.items[i]["perfs"].add(1)                                      # Ann: no picture, but alone in four items
+        S.items[20]["perfs"].add(5)
+        S.items[20]["tags"].add(3)                                          # Eve is on something private
+        s = _service(d, S)
+        s.settings["leave_out"] = ["Candid"]
+        await s.sync()
+        assert s.people.info[5]["private"]
+        row = {i: s.brain.rowof[(0, i)] for i in S.items}
+        f = _faces(s, rng, {row[i]: 0 if i < 5 else 1 for i in range(1, 9)})
+        see = lambda: s.persons.looks([1, 2, 3, 4, 5, 99])  # noqa: E731
+
+        x = see()
+        assert set(x) == {1, 3}, "nobody without a picture, nobody private, nobody unknown"
+        assert x[1]["face"] in [f[row[i]] for i in range(1, 5)] and x[1]["box"] == [0.4, 0.2, 0.6, 0.4] and x[1]["kind"] == 0, "a scanned face of hers"
+        assert x[3] == {"img": "/performer/3/image"}, "nobody knows yet where the face is"
+        assert s.missing_references() == s.missing_references(True) == [(3, "/performer/3/image")]
+        await s.got_reference(3, np.ones(512, np.float32), [0.1, 0.2, 0.3, 0.4], None)
+        assert see()[3] == {"img": "/performer/3/image", "box": [0.1, 0.2, 0.3, 0.4]} and not s.missing_references(True)
+        s.store.x("UPDATE perfs SET ref_box=NULL")                          # as after the update from 0.4.0
+        assert not s.missing_references() and s.missing_references(True), "only a scan looks for these, new pictures do not wait for them"
+        await s.got_reference(3, None, None, None)
+        assert see()[3] == {"img": "/performer/3/image"} and not s.missing_references(True), "no face in it: not asked again"
+
+        await s.decide("face", [{"rows": [row[6]], "perf": 2, "face": f[row[6]], "yes": True}], (), "Bea")
+        assert see()[2]["face"] == f[row[6]], "a confirmed face counts at once"
+        s.brain.gone[row[6]] = True
+        assert 2 not in see(), "a deleted picture is not shown"
+        s.store.db.close()
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
+        asyncio.run(go(d))
+
+
+def test_an_older_database_gets_the_new_column():
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
+        st = Store(d + "/t.db")
+        st.x("ALTER TABLE perfs DROP COLUMN ref_box")
+        st.x("INSERT INTO perfs (id, name) VALUES (1, 'Ann')")
+        st.db.close()
+        for _ in range(2):
+            st = Store(d + "/t.db")
+            assert st.q("SELECT name, ref_box FROM perfs") == [("Ann", None)]
+            st.db.close()
+
+
 def test_check_and_inbox():
     async def go(d):
         b, st, truth = _library(d)
@@ -1502,10 +1553,10 @@ class FakeService:
         self.people = types.SimpleNamespace(rebuild=lambda: None)
         self.order, self.bad, self.missing, self.known = [], [], [], []
 
-    def missing_references(self):
+    def missing_references(self, boxes=False):
         return [(i, "/p%d" % i) for i in self.missing]
 
-    async def got_reference(self, pid, emb, err):
+    async def got_reference(self, pid, emb, box, err):
         self.missing.remove(pid)
         self.known.append(pid)
 
@@ -1548,7 +1599,7 @@ class FakeEngine:
     async def next(self):
         await asyncio.sleep(0.005)
         if self.refs:
-            return None, None, (self.refs.pop(0), "face")
+            return None, None, (self.refs.pop(0), "face", [0, 0, 1, 1])
         if self.device in FakeEngine.DEAD.split() or FakeEngine.POISON & self.jobs.keys():
             self.up = False
             raise asyncio.IncompleteReadError(b"", 8)

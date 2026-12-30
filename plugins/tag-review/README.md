@@ -52,6 +52,10 @@ After an update of the plugin in Stash, the service notices the new version and 
 
 Needs Linux with systemd and Python 3.11 or newer. A processor with AVX2 (Intel from 2013, AMD from 2015) is recommended. A graphics card with Vulkan (also an old AMD one) makes scanning several times faster. The service tests at the start whether the card gives the same results as the processor, and uses it only then.
 
+**Faces and names.** Wherever you choose a performer or the AI suggests one, their face stands next to the name. It is cut out of their picture in Stash. If there is none, a scanned face of theirs is used. Faces with square corners show the performer, round ones come from the picture you are looking at. In the lists of tags and performers, **Enter** or **Tab** takes the marked entry.
+
+After the update from 0.4 the AI has to look at the performers' pictures once more to know where the face is. The next scan does that at its start. Until then some lists show the top of the picture instead.
+
 ## Inbox
 
 New pictures and scenes are looked at as soon as Stash knows them (at the latest after some minutes), also while no scan is running. They wait here, and Stash's menu shows how many: "124 new, 97 clear". *Clear* means that the AI is sure about at least one tag or name.

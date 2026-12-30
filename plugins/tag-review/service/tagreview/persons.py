@@ -48,6 +48,55 @@ class Persons:
             pr = p.prob(s[0][o][None])[0]
             return [{"id": int(bk[0][i]), "name": p.info[int(bk[0][i])]["name"], "p": round(100 * float(q), 1)} for i, q in zip(o, pr) if int(bk[0][i]) in p.info and 100 * q >= least]
 
+    # -------------------------------------------------- what performers look like
+    def _typical(self, pid):
+        """The place of a scanned face that shows this performer well, or None."""
+        p, b = self.svc.people, self.svc.brain
+        own = np.flatnonzero(p.perf[:p.F] == pid)                      # confirmed by the user
+        if len(own):
+            like = p.emb[own].astype(np.float32).sum(0)
+            like = like / (np.linalg.norm(like) + 1e-9)
+            idx, s = own, p.emb[own].astype(np.float32) @ like
+        else:                                                          # alone in an item with her name, and like the other references
+            R = p.refs.get(pid)
+            idx = np.array([j for j in p.keys.get(pid, (0, (), ()))[2] if j < p.F and pid in p.has.get(int(p.row[j]), ())], np.int64)
+            if R is None or not len(idx):
+                return None
+            s = (p.emb[idx].astype(np.float32) @ R.T).max(1)
+            idx, s = idx[s >= SAME], s[s >= SAME]
+        ok = self.visible(p.row[idx])
+        idx, s = idx[ok], s[ok]
+        if not len(idx):
+            return None
+        still = np.where(b.kind[p.row[idx]] == 0, 1.0, 0.3)            # a frame of a scene has to be cut out first
+        return int(idx[np.argmax(np.clip(s - 0.3, 0.01, None) * np.clip(p.px[idx], 20, 200) * still)])
+
+    def looks(self, ids):
+        """A face for each performer: {id: {img, box}} from the profile picture, or a scanned face (as in _tiles).
+        {img} alone: a picture without a known face. Private performers and those without any picture are missing."""
+        p, out, at = self.svc.people, {}, {}
+        box = {}
+        for i in range(0, len(ids), 500):
+            part = ids[i:i + 500]
+            box.update(self.svc.store.q("SELECT id, ref_box FROM perfs WHERE ref_img=img AND id IN (%s)" % ",".join("?" * len(part)), part))
+        with p.lock:
+            for i in ids:
+                v = p.info.get(i)
+                if not v or v["private"]:
+                    continue
+                b = json.loads(box.get(i) or "[]")
+                j = None if v["img"] and b else self._typical(i)
+                if j is not None:
+                    at[i] = j
+                elif v["img"]:
+                    out[i] = {"img": v["img"], "box": b} if b else {"img": v["img"]}
+        tiles = self._tiles(np.array(list(at.values()), np.int64)) if at else {}
+        out.update({i: tiles[j] for i, j in at.items()})
+        return out
+
+    async def do_looks(self, q, only):
+        return {"looks": await self.svc.fast(self.looks, [int(i) for i in (q.get("ids") or ())[:500]])}
+
     # -------------------------------------------------------- unknown persons
     def table(self, least=2, skip=0, n=60, hidden=False, only=None):
         """The unknown persons. hidden: those marked as not interesting."""

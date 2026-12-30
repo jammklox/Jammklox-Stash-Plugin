@@ -51,7 +51,8 @@
     if (!list.length) box.appendChild(h("div", { class: "tgr-empty" }, o.view === "hidden" ? T("Nobody is hidden.", "Niemand ist ausgeblendet.") : [h("p", null, T("Nobody unknown was seen this often.", "Niemand Unbekanntes wurde so oft gesehen.")), h("p", { class: "tgr-dim" }, T("Every scanned picture can bring new faces.", "Jedes gescannte Bild kann neue Gesichter bringen."))]));
     else box.appendChild(h("div", { class: "tgr-folk" }, list.map(function (x) {
       var g = x.guess[0];
-      return h("button", { onclick: function () { open(x); } }, lazy(x, 132), h("b", null, kit.many(x.n, T("picture", "Bild"), T("pictures", "Bilder"))), h("small", { text: g ? T("maybe ", "vielleicht ") + g.name + " " + kit.pc(g.p) + " %" : "\u00a0" }));
+      return h("button", { onclick: function () { open(x); } }, lazy(x, 132), h("b", null, kit.many(x.n, T("picture", "Bild"), T("pictures", "Bilder"))),
+        g ? h("span", { class: "tgr-maybe" }, kit.mug(g.id, 56), h("small", { text: T("maybe ", "vielleicht ") + g.name + " " + kit.pc(g.p) + " %" })) : h("small", { text: "\u00a0" }));
     })));
     kit.add(box, more(d.total));
   }
@@ -84,9 +85,9 @@
     if (!r) return box.appendChild(h("div", { class: "tgr-empty" }, T("Loading …", "Lädt …")));
     function pick(p) { name = { id: p.id, name: p.name }; kit.draw("people"); }
     box.appendChild(h("div", { class: "tgr-bar who" }, h("button", { class: "tgr-b self", onclick: close }, "‹ ", T("All people", "Alle Personen")), kit.face(x, x, 84),
-      h("div", { class: "grow" }, h("div", { class: "tgr-row2" }, h("b", { class: "tgr-what" }, name ? name.name : T("Who is this?", "Wer ist das?")), name && !name.id && h("span", { class: "tgr-dim" }, T("(new in Stash)", "(neu in Stash)")),
+      h("div", { class: "grow" }, h("div", { class: "tgr-row2" }, name && name.id > 0 && kit.mug(name.id, 84), h("b", { class: "tgr-what" }, name ? name.name : T("Who is this?", "Wer ist das?")), name && !name.id && h("span", { class: "tgr-dim" }, T("(new in Stash)", "(neu in Stash)")),
         kit.picker(name ? T("Another name …", "Anderer Name …") : T("Type a name …", "Namen eintippen …"), names, pick),
-        r.guess.map(function (g) { return h("button", { class: "tgr-opt name" + (name && name.id === g.id ? " on" : ""), onclick: function () { pick(g); } }, g.name, h("small", { text: " " + (g.p < 1 ? "<1" : kit.pc(g.p)) + " %" })); })),
+        r.guess.map(function (g) { return h("button", { class: "tgr-opt name" + (name && name.id === g.id ? " on" : ""), onclick: function () { pick(g); } }, kit.mug(g.id, 72), g.name, h("small", { text: " " + (g.p < 1 ? "<1" : kit.pc(g.p)) + " %" })); })),
         h("div", { class: "tgr-row2" }, h("label", { class: "tgr-check" }, h("input", { type: "checkbox", checked: o.picture !== "no", onchange: function (e) { set({ picture: e.target.checked ? "empty" : "no" }); } }), T("Use the starred face as their picture in Stash, if they have none", "Das Gesicht mit Stern als Bild in Stash nehmen, falls sie keines haben")))),
       kit.field(T("Show", "Zeigen"), h("div", { class: "tgr-seg" }, [["faces", T("faces", "Gesichter")], ["whole", T("whole pictures", "ganze Bilder")]].map(function (v) { return h("button", { class: o.tiles === v[0] ? "on" : "", onclick: function () { set({ tiles: v[0] }); kit.draw("people"); } }, v[1]); }))),
       h("button", { class: "tgr-b self", onclick: function () { hide(!r.hidden); } }, r.hidden ? T("Show again in the list", "Wieder in der Liste zeigen") : T("Not interesting", "Uninteressant"))));

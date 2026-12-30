@@ -341,7 +341,7 @@ class Worker:
             f = self.faces.all(im, None, 1)
         except Exception as exc:  # noqa: BLE001
             return self.send({"row": None, "ref": job["ref"], "err": ("%s: %s" % (type(exc).__name__, exc))[:200]})
-        self.send({"ref": job["ref"], "n": len(f)}, *([f[0]["e"]] if f else []))
+        self.send({"ref": job["ref"], "n": len(f), "box": f[0]["box"] if f else []}, *([f[0]["e"]] if f else []))
 
     def loop(self):
         ahead, feed, end = collections.deque(), threading.Condition(), [False]

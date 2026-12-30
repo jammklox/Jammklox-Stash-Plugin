@@ -30,7 +30,7 @@
     if (one) return detail(box);
     box.appendChild(h("div", { class: "tgr-bar" },
       kit.field(T("Order", "Reihenfolge"), kit.select(o.order, [["size", T("biggest first", "größte zuerst")], ["sure", T("surest first", "sicherste zuerst")], ["new", T("newest first", "neueste zuerst")]], function (v) { set({ order: v }); })),
-      kit.field(T("Performer", "Darsteller"), o.perf ? h("button", { class: "tgr-chip who", onclick: function () { set({ perf: null }); } }, o.perf.name, " ✕") : kit.picker(T("anybody", "alle"), kit.people, function (p) { set({ perf: { id: p.id, name: p.name } }); })),
+      kit.field(T("Performer", "Darsteller"), o.perf ? kit.whoChip(o.perf, function () { set({ perf: null }); }) : kit.picker(T("anybody", "alle"), kit.people, function (p) { set({ perf: { id: p.id, name: p.name } }); })),
       kit.field(T("Only what matches", "Nur was passt zu"), kit.filters()),
       h("p", { class: "tgr-dim self grow" }, T("Pictures that are in no gallery, but show the same person, clothes and place. Click a set to look at it. Nothing is created before that.", "Bilder, die in keiner Galerie sind, aber dieselbe Person, Kleidung und Umgebung zeigen. Klicke ein Set an, um es anzusehen. Vorher wird nichts angelegt."))));
     var note = kit.filterNote();
@@ -77,11 +77,11 @@
   function detail(box) {
     var r = one.d;
     if (!r) return box.appendChild(h("div", { class: "tgr-empty" }, T("Loading …", "Lädt …")));
-    function chips(l, cls) { return l.map(function (p) { return h("button", { class: "tgr-chip " + (cls || ""), title: T("Remove", "Entfernen"), onclick: function () { l.splice(l.indexOf(p), 1); kit.draw("galleries"); } }, p.name, " ✕"); }); }
+    function chips(l) { return l.map(function (p) { return kit.whoChip(p, function () { l.splice(l.indexOf(p), 1); kit.draw("galleries"); }); }); }
     box.appendChild(h("div", { class: "tgr-bar" }, h("button", { class: "tgr-b self", onclick: close }, "‹ ", T("All sets", "Alle Sets")),
       f.into ? kit.field(T("Add to the gallery", "Zur Galerie hinzufügen"), h("button", { class: "tgr-chip", title: T("Make a new gallery instead", "Doch eine neue Galerie anlegen"), onclick: function () { f.into = null; kit.draw("galleries"); } }, f.into.title, " ✕"), "grow")
         : [kit.field(T("Title of the new gallery", "Titel der neuen Galerie"), h("input", { class: "tgr-in full", type: "text", value: f.title, maxlength: 250, oninput: function (e) { f.title = e.target.value; paint(); }, onkeydown: function (e) { if (e.key === "Enter") { e.stopPropagation(); save(); } } }), "grow"),
-          kit.field(T("Performers", "Darsteller"), h("div", { class: "tgr-chips" }, chips(f.perfs, "who"), kit.picker(T("+ performer", "+ Darsteller"), kit.people, function (p) { if (!f.perfs.some(function (y) { return y.id === p.id; })) f.perfs.push({ id: p.id, name: p.name }); kit.draw("galleries"); }))),
+          kit.field(T("Performers", "Darsteller"), h("div", { class: "tgr-chips" }, chips(f.perfs), kit.picker(T("+ performer", "+ Darsteller"), kit.people, function (p) { if (!f.perfs.some(function (y) { return y.id === p.id; })) f.perfs.push({ id: p.id, name: p.name }); kit.draw("galleries"); }))),
           kit.field(T("Or add them to an existing gallery", "Oder zu einer vorhandenen Galerie"), kit.picker(T("choose …", "auswählen …"), function (q) { return kit.api("galleries.own", { q: q }).then(function (l) { return l.list.map(function (g) { return { id: g.id, name: g.title, note: num(g.count) }; }); }); }, function (g) { f.into = { id: g.id, title: g.name }; kit.draw("galleries"); }))]));
     if (r.like && !f.into) box.appendChild(h("div", { class: "tgr-hint" }, h("span", null, T("These look like the pictures in the gallery ", "Diese sehen aus wie die Bilder in der Galerie "), h("b", { text: r.like.title }), ". ", h("button", { class: "tgr-b link tight", onclick: function () { f.into = r.like; kit.draw("galleries"); } }, T("Add them there", "Dort hinzufügen")))));
     if (!f.into) box.appendChild(h("div", { class: "tgr-hint" }, h("span", { class: "tgr-chips" }, h("span", { class: "tgr-lab self" }, T("Tags for the gallery", "Tags für die Galerie")), f.tags.map(function (t) { return h("button", { class: "tgr-opt" + (t.on ? " on" : ""), "aria-pressed": String(!!t.on), onclick: function (e) { t.on = !t.on; e.currentTarget.classList.toggle("on", t.on); } }, t.name); }),
