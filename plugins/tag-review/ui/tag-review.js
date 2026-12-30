@@ -1,0 +1,1003 @@
+/* Tag Review - Stash UI (plain JS, no build step).
+ * Page /tag-review: confirm suggested tags and names in a grid or one by one, choose tags, search, scan.
+ * On every other Stash page this file only tells the service that somebody is viewing. */
+(function () {
+  "use strict";
+
+  var PLUGIN_ID = "tag-review";
+  var ROUTE = "/tag-review";
+  var DEFAULT_PORT = 9996;
+  var GAP = 8;
+
+  // ------------------------------------------------------------ helpers
+  function h(tag, attrs) {
+    var el = document.createElement(tag);
+    attrs = attrs || {};
+    Object.keys(attrs).forEach(function (k) {
+      var v = attrs[k];
+      if (v === null || v === undefined || v === false) return;
+      if (k === "class") el.className = v;
+      else if (k === "text") el.textContent = v;
+      else if (k === "style") el.style.cssText = v;
+      else if (k.indexOf("on") === 0 && typeof v === "function") el.addEventListener(k.slice(2), v);
+      else if (k === "value") el.value = v;
+      else if (k === "checked" || k === "disabled" || k === "muted" || k === "loop") el[k] = !!v;
+      else el.setAttribute(k, v === true ? "" : v);
+    });
+    for (var i = 2; i < arguments.length; i++) add(el, arguments[i]);
+    return el;
+  }
+  function add(el, c) {
+    if (c === null || c === undefined || c === false) return el;
+    if (Array.isArray(c)) c.forEach(function (x) { add(el, x); });
+    else el.appendChild(typeof c === "object" ? c : document.createTextNode(String(c)));
+    return el;
+  }
+  function clear(el) { while (el.firstChild) el.removeChild(el.firstChild); return el; }
+  function num(n) { return (n || 0).toLocaleString(LANG === "de" ? "de-DE" : "en-GB"); }
+  function pc(p) { return p >= 99.5 ? (p >= 100 ? "100" : "99") : String(Math.round(p)); }
+  function clockTime(ts) { return new Date(ts * 1000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }); }
+  function many(n, one, more) { return num(n) + " " + (n === 1 ? one : more); }
+  function mmss(s) { s = Math.round(s || 0); return Math.floor(s / 60) + ":" + ("0" + (s % 60)).slice(-2); }
+  function dur(s) {
+    if (s < 90) return Math.round(s) + " s";
+    if (s < 5400) return Math.round(s / 60) + " min";
+    if (s < 172800) return (s / 3600).toFixed(1) + " h";
+    return (s / 86400).toFixed(1) + T(" days", " Tage");
+  }
+  function store(key, value) {
+    try {
+      if (value === undefined) return JSON.parse(localStorage.getItem("tag-review-" + key));
+      localStorage.setItem("tag-review-" + key, JSON.stringify(value));
+    } catch (e) { /* storage disabled */ }
+    return null;
+  }
+  function debounce(fn, ms) { var t; return function () { var a = arguments; clearTimeout(t); t = setTimeout(function () { fn.apply(null, a); }, ms); }; }
+
+  // ------------------------------------------------------------ language, addresses
+  var LANG = store("lang") === "de" ? "de" : "en";
+  function T(en, de) { return LANG === "de" ? de : en; }
+  var URL_ = null, PORT = DEFAULT_PORT, configured = null;
+
+  function base() { return URL_ || location.protocol + "//" + location.hostname + ":" + PORT; }
+
+  function configure() {
+    if (!configured) {
+      configured = fetch("/graphql", {
+        method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ query: "{ configuration { interface { language } plugins(include: [\"" + PLUGIN_ID + "\"]) } }" })
+      }).then(function (r) { return r.json(); }).then(function (d) {
+        var c = (d.data || {}).configuration || {}, p = (c.plugins || {})[PLUGIN_ID] || {};
+        LANG = /^de/i.test((c.interface || {}).language || "") ? "de" : "en";
+        store("lang", LANG);
+        PORT = Number(p.servicePort) || DEFAULT_PORT;
+        URL_ = p.serviceUrl ? String(p.serviceUrl).replace(/\/+$/, "") : null;
+      }).catch(function () { configured = null; });
+    }
+    return configured || Promise.resolve();
+  }
+
+  async function api(name, body) {
+    var res, j = null;
+    try {
+      res = await fetch(base() + "/api/" + name, body === undefined ? { credentials: "include" } : {
+        method: "POST", credentials: "include", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body)
+      });
+    } catch (e) {
+      if (!S.down) { S.down = true; S.loggedOut = false; render(); }
+      throw new Error(T("The Tag Review service does not answer.", "Der Tag-Review-Dienst antwortet nicht."));
+    }
+    if (S.down) { S.down = false; render(); }
+    try { j = await res.json(); } catch (e) { /* reported below */ }
+    if (res.status === 401) {
+      if (!S.loggedOut) { S.loggedOut = true; render(); }
+      throw new Error(T("Your Stash login has expired. Please log in again.", "Deine Stash-Anmeldung ist abgelaufen. Bitte neu anmelden."));
+    }
+    if (S.loggedOut) { S.loggedOut = false; render(); }
+    if (!res.ok || !j) throw new Error((j && j.error) || "HTTP " + res.status);
+    if (j.action && name !== "undo") S.mine.push(j.action);
+    return j;
+  }
+
+  // ------------------------------------------------------------ "somebody is viewing"
+  var active = Date.now(), beatAt = 0, misses = 0;
+  ["pointermove", "keydown", "wheel", "touchstart"].forEach(function (n) {
+    window.addEventListener(n, function () { active = Date.now(); if (Date.now() - beatAt > 60000) beat(); }, { passive: true, capture: true });
+  });
+  function playing() { return [].some.call(document.querySelectorAll("video"), function (v) { return !v.paused && !v.ended; }); }
+  function beat() {
+    if (document.visibilityState !== "visible" || (Date.now() - active > 240000 && !playing())) return;
+    if (misses >= 3 && Date.now() - beatAt < 600000) return;           // no service here: do not fill the console
+    beatAt = Date.now();
+    configure().then(function () {
+      return fetch(base() + "/api/seen", { method: "POST", credentials: "include", headers: { "Content-Type": "application/json" }, body: "{}" });
+    }).then(function () { misses = 0; }).catch(function () { misses++; });
+  }
+  setInterval(beat, 45000);
+  document.addEventListener("visibilitychange", beat);
+  setTimeout(beat, 1500);
+
+  window.addEventListener("beforeunload", function (e) { if (S.pending) e.preventDefault(); });    // decisions that are not saved yet
+
+  // ------------------------------------------------------------ state
+  var S = {
+    mine: [], back: {}, pending: 0,      // steps saved by this tab, for undo; the pictures they belong to; saves on their way
+    tab: store("tab") || "batch", st: null, down: false, loggedOut: false, root: null, dialog: null, pop: null,
+    f: Object.assign({ tags: [], perf: null, kind: "", lo: 60, hi: 100, sort: "sure", start: "auto", size: 260, stacks: true }, store("batch") || {}),
+    data: null, items: [], page: [], flip: {}, last: null, loading: false, req: 0, queue: Promise.resolve(), saving: 0,
+    o: Object.assign({ order: "gain", kind: "", mode: "within", lo: 75, hi: 100, rest: "no" }, store("single") || {}),
+    one: null, next: null, sel: {}, who: {}, off: {}, extra: [], more: {}, skip: [], from: null,
+    tags: null, tagLine: null, tagUsed: 0, switching: false, tagFilter: "", tagShow: store("tagShow") || "on", edit: null,
+    q: "", found: null, scan: store("scan") || {}, history: null
+  };
+  function say(text, undo, bad) {
+    var old = document.querySelector(".tgr-toast");
+    if (old) old.remove();
+    var t = h("div", { class: "tgr-toast" + (bad ? " bad" : ""), role: "status" }, h("span", { text: text }),
+      undo && h("button", { class: "tgr-b", onclick: function () { t.remove(); takeBack(); } }, T("Undo", "Rückgängig")));
+    document.body.appendChild(t);
+    setTimeout(function () { t.remove(); }, bad ? 9000 : 5000);
+  }
+  function oops(e) { console.warn("tag-review:", e); if (!S.down && !S.loggedOut) say(e.message || String(e), false, true); }
+  function tagName(id) {
+    var t = ((S.st && S.st.tags) || []).concat(S.tags || []).find(function (x) { return x.id === id; });
+    return t ? t.name : "#" + id;
+  }
+
+  // ------------------------------------------------------------ small controls
+  function select(value, options, onchange, attrs) {
+    var s = h("select", Object.assign({ class: "tgr-in", onchange: function () { onchange(s.value); } }, attrs || {}),
+      options.map(function (o) { return h("option", { value: o[0] }, o[1]); }));
+    s.value = value;
+    return s;
+  }
+  function field(label, el, cls) { return h("div", { class: "tgr-f " + (cls || "") }, h("span", { class: "tgr-lab" }, label), el); }
+
+  /* Text input with suggestions. source(text) returns a list (or a promise) of {id, name, note}. */
+  function picker(placeholder, source, onpick, keep) {
+    var inp = h("input", { class: "tgr-in", type: "text", placeholder: placeholder, "aria-label": placeholder, autocomplete: "off", spellcheck: "false" });
+    var list = h("div", { class: "tgr-sug", role: "listbox" }), box = h("div", { class: "tgr-pick" }, inp, list), items = [], at = 0, asked = 0;
+    function draw() {
+      clear(list);
+      items.forEach(function (x, i) {
+        list.appendChild(h("button", { type: "button", class: i === at ? "on" : "", onmousedown: function (e) { e.preventDefault(); take(x); } },
+          x.name, x.note && h("small", { text: x.note })));
+      });
+      list.style.display = items.length ? "block" : "none";
+    }
+    function take(x) { items = []; inp.value = ""; draw(); if (!keep) inp.blur(); onpick(x); }
+    function ask() {
+      var my = ++asked;
+      Promise.resolve(source(inp.value.trim())).then(function (r) { if (my === asked && document.activeElement === inp) { items = r.slice(0, 14); at = 0; draw(); } }).catch(oops);
+    }
+    inp.addEventListener("input", debounce(ask, 120));
+    inp.addEventListener("focus", ask);
+    inp.addEventListener("blur", function () { asked++; items = []; draw(); });
+    inp.addEventListener("keydown", function (e) {
+      if (e.key === "ArrowDown" || e.key === "ArrowUp") { at = (at + (e.key === "ArrowDown" ? 1 : items.length - 1)) % (items.length || 1); draw(); e.preventDefault(); }
+      else if (e.key === "Enter" && items[at]) { take(items[at]); e.preventDefault(); e.stopPropagation(); }
+      else if (e.key === "Escape") { inp.blur(); e.stopPropagation(); }
+    });
+    return box;
+  }
+  function has(q) { q = q.toLowerCase(); return function (x) { return !q || x.name.toLowerCase().indexOf(q) >= 0; }; }
+  /* Tags for a text: the tag itself, then names starting with it, then the rest. Within that the most used first. */
+  function search(list, q) {
+    q = q.toLowerCase();
+    function rank(t) { var n = t.name.toLowerCase(), i = n.indexOf(q); return n === q ? 0 : i === 0 ? 1 : /[^a-z0-9]/.test(n.charAt(i - 1)) ? 2 : 3; }
+    return list.filter(has(q)).map(function (t) { return [q ? rank(t) : 0, t]; })
+      .sort(function (a, b) { return a[0] - b[0] || (b[1].used || 0) - (a[1].used || 0) || (a[1].name < b[1].name ? -1 : 1); }).map(function (x) { return x[1]; });
+  }
+  function people(q) { return q ? api("people", { q: q }).then(function (r) { return r.list.map(function (p) { return { id: p.id, name: p.name, note: num(p.used) }; }); }) : []; }
+
+  /* Two handles on one bar, with the numbers to type in. hist: optional 20 bars. */
+  function range(lo, hi, hist, done) {
+    var a = h("input", { type: "range", min: 0, max: 100, value: lo, "aria-label": T("from percent", "von Prozent") });
+    var b = h("input", { type: "range", min: 0, max: 100, value: hi, "aria-label": T("to percent", "bis Prozent") });
+    var na = h("input", { type: "number", class: "tgr-num", min: 0, max: 100, value: lo, "aria-label": T("from percent", "von Prozent") });
+    var nb = h("input", { type: "number", class: "tgr-num", min: 0, max: 100, value: hi, "aria-label": T("to percent", "bis Prozent") });
+    var top = Math.max.apply(null, (hist || [1]).concat([1]));
+    var bars = hist && h("div", { class: "tgr-hist", "aria-hidden": "true" }, hist.map(function (n, i) {
+      return h("i", { style: "height:" + (n ? 6 + 94 * Math.sqrt(n / top) : 0) + "%", title: i * 5 + "–" + (i * 5 + 5) + " %: " + num(n) });
+    }));
+    function paint() {
+      if (bars) [].forEach.call(bars.children, function (x, i) { x.className = i * 5 + 5 > +a.value && i * 5 < +b.value ? "on" : ""; });
+      line.style.setProperty("--a", a.value + "%"); line.style.setProperty("--b", b.value + "%");
+    }
+    function move(e) {
+      if (e.target === a || e.target === na) { a.value = Math.min(+e.target.value || 0, +b.value); }
+      else b.value = Math.max(+e.target.value || 0, +a.value);
+      if (e.target === a || e.type === "change") na.value = a.value;
+      if (e.target === b || e.type === "change") nb.value = b.value;
+      paint();
+      if (e.type === "change") done(+a.value, +b.value);
+    }
+    [a, b, na, nb].forEach(function (x) { x.addEventListener("input", move); x.addEventListener("change", move); });
+    var line = h("div", { class: "tgr-line" }, a, b);
+    paint();
+    return h("div", { class: "tgr-range" + (hist ? " big" : "") }, h("div", { class: "tgr-slide" }, bars, line), h("div", { class: "tgr-nums" }, na, T("to", "bis"), nb, "%"));
+  }
+
+  // ------------------------------------------------------------ pictures
+  function thumb(x) { return x.kind === 1 ? "/scene/" + x.id + "/screenshot" : "/image/" + x.id + "/thumbnail"; }
+  function link(x) { return (x.kind === 1 ? "/scenes/" : "/images/") + x.id; }
+  function censored() { return /(?:^|;\s*)beta_safe=1(?:;|$)/.test(document.cookie); }
+  function still(x) {                                   // Stash sometimes keeps an empty preview: then the original
+    var img = h("img", { src: thumb(x), alt: "", loading: "lazy", draggable: "false" });
+    img.onerror = function () { img.onerror = null; if (x.kind === 0) img.src = "/image/" + x.id + "/image"; };
+    return img;
+  }
+  function picture(x) {
+    var img = still(x);
+    if (x.kind === 1 && x.at !== undefined && x.at !== null && !censored()) {        // the moment that shows the tag, not the cover
+      img.src = base() + "/api/frame?row=" + x.row + "&t=" + x.at;
+      img.onerror = function () { img.onerror = null; img.src = thumb(x); };
+    }
+    return img;
+  }
+  function aspect(x) { var a = x.w && x.h ? x.w / x.h : 0.7; return Math.min(2.4, Math.max(0.45, a)); }
+  function zoom(x) {
+    S.dialog = h("div", { class: "tgr-dark", onclick: function () { closeDialog(); } }, media(x, true),
+      h("a", { class: "tgr-b", href: link(x), target: "_blank", rel: "noopener", onclick: function (e) { e.stopPropagation(); } }, T("Open in Stash", "In Stash öffnen")));
+    document.body.appendChild(S.dialog);
+  }
+  function closeDialog() { if (S.dialog) { S.dialog.remove(); S.dialog = null; } }
+  function media(x, plain) {
+    if (x.kind === 1) {
+      var v = h("video", { class: "tgr-media", controls: true, preload: "metadata", playsinline: true, poster: "/scene/" + x.id + "/screenshot", src: "/scene/" + x.id + "/stream",
+        onclick: function (e) { e.stopPropagation(); } });
+      v.onerror = function () { v.onerror = null; v.src = "/scene/" + x.id + "/stream.mp4"; };       // formats the browser cannot play directly
+      return v;
+    }
+    var img = h("img", { class: "tgr-media", src: thumb(x), alt: "", onclick: plain ? null : function () { zoom(x); } });
+    var big = new Image();
+    big.onload = function () { img.src = big.src; };
+    big.onerror = function () {                                                                     // clips that Stash keeps as pictures
+      var v = h("video", { class: "tgr-media", src: big.src, muted: true, loop: true, autoplay: true, playsinline: true });
+      v.onloadeddata = function () { img.replaceWith(v); };
+    };
+    big.src = "/image/" + x.id + "/image";
+    return img;
+  }
+  function face(x, f, size) {
+    var b = f.box, w = Math.max(0.02, b[2] - b[0]), hh = Math.max(0.02, b[3] - b[1]), a = aspect(x);
+    var side = Math.max(w * a, hh) * 1.35, cx = (b[0] + b[2]) / 2 * a, cy = (b[1] + b[3]) / 2, k = size / side;
+    if (x.kind === 1 && censored()) return null;
+    var src = x.kind === 1 ? base() + "/api/frame?row=" + x.row + "&t=" + f.t : thumb(x);
+    return h("span", { class: "tgr-face", style: "width:" + size + "px;height:" + size + "px;background-image:url('" + src + "');background-size:" + a * k + "px " + k + "px;background-position:" +
+      (size / 2 - cx * k) + "px " + (size / 2 - cy * k) + "px" });
+  }
+
+  // ------------------------------------------------------------ batch
+  function starts(x) { return S.f.start === "yes" || (S.f.start === "auto" && x.like >= 50); }
+  function ticked(x) { return starts(x) !== !!S.flip[x.row]; }
+  function setF(o, soft) {
+    Object.assign(S.f, o); store("batch", S.f);
+    if (soft) { fit(); drawGrid(); } else loadBatch();
+  }
+  function query() {
+    var f = S.f, tiles = S.root ? S.root.clientWidth * window.innerHeight / (f.size * f.size * 0.75) : 40;
+    return { tags: f.tags, perf: f.perf && f.perf.id, kind: f.kind === "" ? null : +f.kind, lo: f.lo, hi: f.hi, sort: f.sort, stacks: f.stacks, seed: S.seed || 0, n: Math.round(Math.max(120, Math.min(600, 2.5 * tiles))) };
+  }
+  function learned() { return ((S.st && S.st.tags) || []).filter(function (t) { return S.f.tags.indexOf(t.id) >= 0; }).map(function (t) { return t.id + ":" + t.n; }).join(); }
+  /* The AI has learned: this page stays as it is, the pages after it get the new order. */
+  async function renew() {
+    var my = S.req;
+    S.known = learned();
+    try {
+      var d = await api("batch", query()), here = {};
+      if (my !== S.req || S.saving || S.tab !== "batch") return;
+      S.page.forEach(function (x) { rowsOf(x).forEach(function (r) { here[r] = true; }); });
+      S.items = S.page.concat(d.items.filter(function (x) { return !here[x.row]; }));
+      S.data = d; drawHint(); drawFoot();
+    } catch (e) { /* the old order stays */ }
+  }
+  async function loadBatch() {
+    var f = S.f, my = ++S.req;
+    S.flip = {}; S.last = null; closePop();
+    if (!f.tags.length && !f.perf) { S.data = null; S.items = []; S.page = []; render(); return; }
+    S.loading = true; drawFoot();
+    try {
+      var d = await api("batch", query());
+      if (my !== S.req) return;
+      S.known = learned(); S.data = d; S.items = d.items; S.loading = false;
+      render();
+    } catch (e) { if (my === S.req) { S.loading = false; drawFoot(); oops(e); } }
+  }
+  /* Rows of whole pictures that fill the screen, whatever its shape (16:9, 21:9, ...). */
+  function fit() {
+    var g = S.grid, room = g ? g.clientWidth : 0;
+    if (!room) return;
+    var free = Math.max(180, window.innerHeight - g.getBoundingClientRect().top - (S.foot ? S.foot.offsetHeight : 60) - 10);
+    var rows = Math.max(1, Math.round((free + GAP) / (S.f.size + GAP))), space = free - (rows - 1) * GAP, hh = space / rows, i = 0, sum = 0;
+    S.lines = [];
+    for (var r = 0; r < rows && i < S.items.length; r++) {
+      var w = 0, line = [];                                            // take the number of pictures that comes closest to the full width
+      while (i < S.items.length) {
+        var a = aspect(S.items[i]) * hh + GAP;
+        if (line.length && w + a - room > room - w) break;
+        line.push(S.items[i]); w += a; i++;
+      }
+      var gaps = (line.length - 1) * GAP, full = w > room * 0.8, own = full ? hh * (room - gaps) / (w - gaps) : hh;
+      S.lines.push({ items: line, full: full, h: own });
+      sum += own;
+    }
+    var k = S.lines.length === rows || sum > space ? space / sum : 1;   // rows get the height that fits their pictures, together exactly one screen
+    S.lines.forEach(function (l) { l.h = Math.floor(Math.min(l.h * k, l.full ? 1e4 : hh * 1.2)); });
+    S.page = S.items.slice(0, i);
+    if (i === S.items.length && S.data && S.data.stacks > i && !S.saving && !S.loading && S.asked !== S.f.size) { S.asked = S.f.size; setTimeout(loadBatch, 0); }   // smaller tiles need more pictures
+    S.items.slice(i, i + 40).forEach(function (x) { if (!(x.kind === 1 && x.at !== undefined)) new Image().src = thumb(x); });
+  }
+  function whoLabel(x) {
+    var w = x.who || { has: [], faces: [] }, c = w.faces.map(function (f) { return f.perf ? null : f.cand[0]; }).filter(Boolean).sort(function (a, b) { return b.p - a.p; })[0];
+    if (w.has.length) return { text: w.has.map(function (p) { return p.name; }).join(", "), cls: "known" };
+    if (c && c.p >= 50) return { text: c.name + " " + pc(c.p) + " %", cls: "guess" };
+    return w.faces.length ? { text: T("who?", "wer?"), cls: "open" } : { text: T("+ name", "+ Name"), cls: "none" };
+  }
+  function tile(x, i) {
+    var f = S.f, a = aspect(x), w = whoLabel(x), line = this;
+    var el = h("div", {
+      class: "tgr-tile" + (ticked(x) ? " yes" : ""), role: "checkbox", tabindex: "0", "aria-checked": String(ticked(x)), "data-row": x.row,
+      style: "height:" + line.h + "px;flex:" + a + " 1 " + a * line.h + "px;" + (line.full ? "" : "max-width:" + a * line.h + "px"),
+      onclick: function (e) { e.ctrlKey || e.metaKey ? window.open(link(x), "_blank") : flip(i, e.shiftKey); },
+      onauxclick: function (e) { if (e.button === 1) { window.open(link(x), "_blank"); e.preventDefault(); } },
+      onkeydown: function (e) { if (e.key === " ") { flip(i, e.shiftKey); e.preventDefault(); } }
+    }, picture(x), h("span", { class: "tgr-tick", "aria-hidden": "true" }),
+      x.more.length > 0 && h("button", { class: "tgr-stack", title: T("Nearly identical pictures, decided together. Click to look at them.", "Fast gleiche Bilder, gemeinsam entschieden. Anklicken zum Ansehen."),
+        onclick: function (e) { e.stopPropagation(); unfold(x); } }, "×" + (x.more.length + 1)),
+      h("button", { class: "tgr-zoom", title: T("Large view", "Große Ansicht"), onclick: function (e) { e.stopPropagation(); zoom(x); } }, "⤢"),
+      h("div", { class: "tgr-info" }, h("button", { class: "tgr-who " + w.cls, title: T("Correct the name", "Namen korrigieren"), onclick: function (e) { e.stopPropagation(); openWho(x, el); } }, w.text),
+        h("span", { class: "tgr-ps" }, f.tags.map(function (t) {
+          return h("span", { class: x.have.indexOf(t) >= 0 ? "got" : "" }, (f.tags.length > 1 ? tagName(t) + " " : "") + (x.have.indexOf(t) >= 0 ? "✓" : pc(x.p[t]) + " %"));
+        }), f.perf && h("span", null, (f.tags.length ? f.perf.name + " " : "") + pc(x.pp) + " %"), x.kind === 1 && h("span", null, "▶ " + mmss(x.dur)))));
+    if (x.kind === 1) preview(el, x);
+    return el;
+  }
+  function preview(el, x) {
+    var t, v;
+    el.addEventListener("mouseenter", function () {
+      t = setTimeout(function () {
+        v = h("video", { src: "/scene/" + x.id + "/preview", muted: true, loop: true, autoplay: true, playsinline: true });
+        v.onerror = function () { if (v) v.remove(); };
+        el.insertBefore(v, el.children[1]);
+      }, 350);
+    });
+    el.addEventListener("mouseleave", function () { clearTimeout(t); if (v) v.remove(); v = null; });
+  }
+  function paintTile(x) {
+    var el = S.grid && S.grid.querySelector('[data-row="' + x.row + '"]');
+    if (el) { el.classList.toggle("yes", ticked(x)); el.setAttribute("aria-checked", String(ticked(x))); }
+  }
+  function flip(i, span) {
+    var to = !S.flip[S.page[i].row], a = span && S.last !== null ? Math.min(S.last, i) : i, b = span && S.last !== null ? Math.max(S.last, i) : i;
+    for (var k = a; k <= b; k++) { S.flip[S.page[k].row] = to; paintTile(S.page[k]); }
+    S.last = i; drawFoot();
+  }
+  function flipAll() {
+    var to = !S.page.some(ticked);
+    S.page.forEach(function (x) { S.flip[x.row] = starts(x) !== to; paintTile(x); });
+    drawFoot();
+  }
+  function savePage() {
+    var p = S.page.slice(), f = S.f, yes = p.filter(ticked), no = p.filter(function (x) { return !ticked(x); });
+    if (!p.length || S.loading) return;
+    var body = { tags: f.tags.slice(), perf: f.perf && f.perf.id, yes: yes.map(rowsOf), no: no.map(rowsOf) }, n = count(yes), m = count(no);
+    S.items = S.items.slice(p.length); S.flip = {}; S.last = null; S.saving++; closePop();
+    S.data.stacks = Math.max(0, S.data.stacks - p.length);
+    fit(); drawGrid(); drawFoot();
+    S.pending++;
+    S.queue = S.queue.then(function () { return api("save", body); }).then(function () {
+      say(T(n + " tagged, " + m + " not.", n + " getaggt, " + m + " nicht.") + (m && body.tags.length + (body.perf ? 1 : 0) > 1 ? " " + T("“Not” only means: not all of these.", "„Nicht“ heißt nur: nicht alle davon.") : ""), true);
+    }).catch(function (e) {
+      S.items = p.concat(S.items);                                   // nothing was saved: show the page again
+      if (S.tab === "batch") { fit(); drawGrid(); }
+      oops(new Error(T("Not saved: ", "Nicht gespeichert: ") + e.message));
+    }).then(function () { S.pending--; S.saving--; drawFoot(); if (!S.saving && S.items.length < Math.max(12, p.length)) loadBatch(); });
+  }
+  function rowsOf(x) { return [x.row].concat(x.more); }
+  function count(l) { return l.reduce(function (a, x) { return a + 1 + x.more.length; }, 0); }
+  async function unfold(x) {
+    var rows = rowsOf(x), out = [];
+    try { out = await Promise.all(rows.slice(0, 60).map(function (r) { return api("next", { row: r, stacks: false }).then(function (d) { return d.item; }); })); } catch (e) { return oops(e); }
+    var keep = {};
+    rows.forEach(function (r) { keep[r] = true; });
+    var box = h("div", { class: "tgr-box wide" }, h("h3", null, T("Nearly identical pictures", "Fast gleiche Bilder")),
+      h("p", { class: "tgr-dim" }, T("They are decided together. Click the ones that should be decided on their own.", "Sie werden gemeinsam entschieden. Klicke die an, die einzeln entschieden werden sollen.")),
+      h("div", { class: "tgr-small" }, out.map(function (y) {
+        var b = h("button", { class: "yes", onclick: function () { if (y.row === x.row) return; keep[y.row] = !keep[y.row]; b.className = keep[y.row] ? "yes" : ""; } }, still(y));
+        return b;
+      })), h("div", { class: "tgr-end" }, h("button", { class: "tgr-b main", onclick: function () {
+        var i = S.items.indexOf(x), alone = out.filter(function (y) { return !keep[y.row]; });
+        x.more = x.more.filter(function (r) { return keep[r]; });
+        alone.forEach(function (y, k) { S.items.splice(i + 1 + k, 0, Object.assign({}, x, { row: y.row, id: y.id, w: y.w, h: y.h, more: [], who: y.who })); });
+        closeDialog(); fit(); drawGrid(); drawFoot();
+      } }, T("Done", "Fertig"))));
+    dialog(box);
+  }
+  function dialog(box) {
+    closeDialog();
+    S.dialog = h("div", { class: "tgr-dark", onclick: function (e) { if (e.target === S.dialog) closeDialog(); } }, box);
+    document.body.appendChild(S.dialog);
+    var b = box.querySelector("[data-focus]") || box.querySelector("button");
+    if (b) b.focus();
+  }
+  /* "Accept the rest": never the default, always with a look at what it would do. */
+  async function acceptRest() {
+    var f = S.f, q = { tags: f.tags, perf: f.perf && f.perf.id, kind: f.kind === "" ? null : +f.kind, lo: f.lo, hi: f.hi };
+    try {
+      await S.queue;
+      var e = await api("rest", q);
+      if (!e.count) return say(T("Nothing left in this range.", "In diesem Bereich ist nichts mehr offen."));
+      var what = f.tags.map(tagName).concat(f.perf ? [f.perf.name] : []).join(" + ");
+      dialog(h("div", { class: "tgr-box" }, h("h3", null, T("Tag the rest without looking?", "Den Rest ungesehen taggen?")),
+        h("p", null, T("All ", "Alle "), h("b", { text: num(e.count) }), T(" remaining pictures and scenes between ", " übrigen Bilder und Szenen zwischen "), f.lo, T(" and ", " und "), f.hi, " % ", T("get ", "bekommen "), h("b", { text: what }), "."),
+        h("p", null, T("Expected mistakes: about ", "Erwartete Fehler: etwa "), h("b", { text: num(e.wrong) }), T(", at worst about ", ", schlimmstenfalls etwa "), h("b", { text: num(e.wrong_max) }), "."),
+        e.answers < 50 && h("p", { class: "tgr-warn" }, T("This estimate stands on only " + e.answers + " answers in this range. Check a few pages first.", "Diese Schätzung beruht auf nur " + e.answers + " Antworten in diesem Bereich. Prüfe erst ein paar Seiten.")),
+        h("p", { class: "tgr-dim" }, T("The AI does not learn from this. You can undo it as one step.", "Die KI lernt daraus nicht. Du kannst es als einen Schritt rückgängig machen.")),
+        lasts(e.count),
+        h("div", { class: "tgr-end" }, h("button", { class: "tgr-b", "data-focus": "1", onclick: closeDialog }, T("Cancel", "Abbrechen")),
+          f.sort !== "random" && h("button", { class: "tgr-b", title: T("The surest ones are always right. Only a random page shows how good the rest is.", "Die sichersten stimmen immer. Erst eine Zufallsseite zeigt, wie gut der Rest ist."), onclick: function () {
+            closeDialog(); S.seed = Math.floor(Math.random() * 1e6); setF({ sort: "random" });
+          } }, T("Check a random page first", "Erst eine Zufallsseite prüfen")),
+          h("button", { class: "tgr-b danger", onclick: function (ev) { ev.target.disabled = true; closeDialog(); startJob("rest", Object.assign({ go: e.count }, q)); } }, T("Tag all " + num(e.count), "Alle " + num(e.count) + " taggen")))));
+    } catch (x) { oops(x); }
+  }
+  /* Long saves (accept the rest, a big undo, all descriptions) run in the service. A line on top shows how far they are. */
+  function lasts(n) {
+    var p = S.st.pace, slow = S.st.slow_by || [];
+    return p * n > 20 && h("p", { class: "tgr-dim" }, T("This takes about " + dur(p * n) + ".", "Das dauert etwa " + dur(p * n) + ".") + (slow.length && p > 0.03 ? " " + T("It is slow because the plugin " + slow.join(", ") + " starts a program for every changed picture.", "So langsam ist es, weil das Plugin " + slow.join(", ") + " für jedes geänderte Bild ein Programm startet.") : ""));
+  }
+  async function startJob(name, body) {
+    try { await S.queue; S.myJob = (await api(name, body)).job.id; await refresh(); } catch (e) { oops(e); }
+  }
+  function drawJob() {
+    var el = S.jobEl, j = S.st && S.st.job;
+    if (!el) return;
+    clear(el);
+    if (!j || j.state !== "running") return;
+    add(el, [h("progress", { max: j.total, value: j.done }), h("span", null, { rest: T("Tagging the rest: ", "Tagge den Rest: "), undo: T("Taking back: ", "Nehme zurück: "), details: T("Writing descriptions to Stash: ", "Schreibe Beschreibungen in Stash: "), "details out": T("Taking descriptions out of Stash: ", "Nehme Beschreibungen aus Stash: ") }[j.what], num(j.done), T(" of ", " von "), num(j.total)),
+      j.what !== "undo" && h("button", { class: "tgr-b", disabled: j.stop, onclick: async function () { try { await api("job", { stop: true }); await refresh(); } catch (e) { oops(e); } } }, j.stop ? T("Stopping …", "Hält an …") : T("Stop", "Stoppen"))]);
+  }
+  function watchJob() {
+    var j = S.st && S.st.job;
+    if (!j) return;
+    if (j.state === "running") { S.jobSeen = j.id; clearTimeout(S.jobTimer); S.jobTimer = setTimeout(refresh, 1200); return; }
+    if (S.jobSeen !== j.id && S.myJob !== j.id) return;
+    var mine = S.myJob === j.id;
+    S.jobSeen = S.myJob = null;
+    if (mine && j.action && j.what === "rest") S.mine.push(j.action);
+    if (j.state === "error") oops(new Error(T("Stopped after " + num(j.done) + " of " + num(j.total) + ": ", "Abgebrochen nach " + num(j.done) + " von " + num(j.total) + ": ") + j.error));
+    else if (j.what === "undo") say(T("Taken back: ", "Zurückgenommen: ") + j.label);
+    else if (j.what === "rest") say((j.state === "stopped" ? T("Stopped. ", "Gestoppt. ") : "") + T(num(j.changed || 0) + " tags added.", num(j.changed || 0) + " Tags gesetzt."), !!j.action);
+    else say((j.state === "stopped" ? T("Stopped. ", "Gestoppt. ") : "") + (j.what === "details" ? T(num(j.changed || 0) + " descriptions written.", num(j.changed || 0) + " Beschreibungen geschrieben.") : T(num(j.changed || 0) + " descriptions taken out.", num(j.changed || 0) + " Beschreibungen entfernt.")));
+    if (j.what === "rest" || j.what === "undo") { S.next = null; if (S.tab === "batch") loadBatch(); else if (S.tab === "single") loadOne(); }
+    if (S.tab === "scan") { render(); loadHistory(); }
+  }
+  function takeBack(id) { return S.queue = S.queue.then(function () { return undoNow(id); }); }     // in line with the saves
+  async function undoNow(id) {
+    try {
+      id = id || S.mine[S.mine.length - 1];             // the last step of this tab; after a reload the last one of all
+      var r, row = S.back[id];
+      try { r = await api("undo", id ? { id: id } : {}); } finally { S.mine = S.mine.filter(function (x) { return x !== id; }); }
+      if (r.job) { S.myJob = r.job.id; return refresh(); }
+      say(T("Taken back: ", "Zurückgenommen: ") + r.label);
+      S.next = null;
+      await refresh();
+      if (row !== undefined) S.skip = S.skip.filter(function (x) { return x !== row; });
+      if (S.tab === "batch") loadBatch(); else if (S.tab === "single") loadOne(row); else if (S.tab === "scan") loadHistory();
+    } catch (e) { oops(e); }
+  }
+
+  // ------------------------------------------------------------ names (grid)
+  function closePop() { if (S.pop) { S.pop.remove(); S.pop = null; } }
+  function openWho(x, el) {
+    closePop();
+    var p = S.pop = h("div", { class: "tgr-pop", onclick: function (e) { e.stopPropagation(); } }), w = x.who;
+    async function send(o) {
+      closePop();
+      try {
+        var r = await api("person", Object.assign({ rows: rowsOf(x) }, o));
+        x.who = r.who;
+        if (S.f.perf && (o.no === S.f.perf.id || o.drop === S.f.perf.id || (o.yes && o.yes !== S.f.perf.id))) { S.items = S.items.filter(function (y) { return y !== x; }); }
+        fit(); drawGrid(); drawFoot(); say(T("Name saved.", "Name gespeichert."), true);
+      } catch (e) { oops(e); }
+    }
+    w.has.forEach(function (k) {
+      p.appendChild(h("div", { class: "tgr-row2" }, h("b", { text: k.name }), h("span", { class: "tgr-dim" }, T("already in Stash", "schon in Stash")),
+        h("button", { class: "tgr-b", onclick: function () { send({ drop: k.id }); } }, T("Remove", "Entfernen"))));
+    });
+    var replace = w.has.length === 1 ? { drop: w.has[0].id } : {};
+    w.faces.forEach(function (f) {
+      var c = h("div", { class: "tgr-cands" }), sec = h("div", { class: "tgr-sec" }, h("div", { class: "tgr-row2" }, face(x, f, 54), h("span", { class: "tgr-dim" }, w.has.length ? T("Somebody else?", "Jemand anderes?") : T("Who is it?", "Wer ist das?"))), c);
+      p.appendChild(sec);
+      candidates(c, f, 3, function (k) { send(Object.assign({ yes: k.id, face: f.face }, replace)); }, function (k) { send({ no: k.id, face: f.face }); });
+    });
+    p.appendChild(picker(w.faces.length ? T("Another name …", "Anderer Name …") : T("Add a name …", "Name hinzufügen …"), people, function (k) { send(Object.assign({ yes: k.id, face: w.faces.length === 1 ? w.faces[0].face : null }, replace)); }));
+    document.body.appendChild(p);
+    var r = el.getBoundingClientRect(), W = p.offsetWidth, H = p.offsetHeight;
+    p.style.left = Math.max(8, Math.min(window.innerWidth - W - 8, r.left)) + "px";
+    p.style.top = Math.max(8, Math.min(window.innerHeight - H - 8, r.bottom - H - 34)) + "px";
+  }
+  /* Three candidates and "show more", used in the grid and in single mode. */
+  function candidates(box, f, n, onpick, onno, picked) {
+    var list = f.cand.slice();
+    function draw(end) {
+      clear(box);
+      list.slice(0, n).forEach(function (k) {
+        var on = picked && picked() === k.id;
+        box.appendChild(h("span", { class: "tgr-cand" + (on ? " on" : "") }, h("button", { onclick: function () { onpick(k); }, "aria-pressed": picked ? String(!!on) : null }, on ? "✓ " : "", k.name, " ", h("small", { text: (k.p < 1 ? "<1" : pc(k.p)) + " %" })),
+          onno && k.p >= 20 && h("button", { class: "x", title: T("Not this person", "Nicht diese Person"), onclick: function () { onno(k); } }, "✕")));
+      });
+      if (!list.length) box.appendChild(h("span", { class: "tgr-dim" }, T("No similar performer.", "Kein ähnlicher Darsteller.")));
+      if (!end) box.appendChild(h("button", { class: "tgr-b link", onclick: function () { n += 6; more(); } }, T("Show more", "Mehr zeigen")));
+    }
+    function more() {
+      if (list.length >= n) return draw();
+      api("people", { face: f.face, skip: list.length, n: n - list.length }).then(function (r) {
+        var end = r.list.length < n - list.length;
+        list = list.concat(r.list.filter(function (k) { return !list.some(function (y) { return y.id === k.id; }); }));
+        f.cand = list; draw(end);
+      }).catch(oops);
+    }
+    draw(); if (list.length < n) more();
+  }
+
+  function pageBatch(box) {
+    var f = S.f, on = (S.st && S.st.tags) || [];
+    box.appendChild(h("div", { class: "tgr-bar" },
+      field(f.tags.length + (f.perf ? 1 : 0) > 1 ? T("Tags and name (all of them must fit)", "Tags und Name (alle müssen passen)") : T("Tags", "Tags"),
+        h("div", { class: "tgr-chips" }, f.tags.map(function (t, i) {
+          return [i > 0 && h("span", { class: "tgr-and" }, T("AND", "UND")), h("button", { class: "tgr-chip", title: T("Remove", "Entfernen"), onclick: function () { setF({ tags: f.tags.filter(function (y) { return y !== t; }) }); } }, tagName(t), " ✕")];
+        }), f.perf && [f.tags.length > 0 && h("span", { class: "tgr-and" }, T("AND", "UND")), h("button", { class: "tgr-chip who", title: T("Remove", "Entfernen"), onclick: function () { setF({ perf: null }); } }, f.perf.name, " ✕")],
+          picker(T("+ tag", "+ Tag"), function (q) { return search(on.filter(function (t) { return f.tags.indexOf(t.id) < 0; }), q); }, function (t) { setF({ tags: f.tags.concat([t.id]) }); }),
+          !f.perf && picker(T("+ performer", "+ Darsteller"), people, function (p) { setF({ perf: { id: p.id, name: p.name } }); })), "grow"),
+      field(T("How sure is the AI?", "Wie sicher ist die KI?"), range(f.lo, f.hi, (S.data && S.data.hist) || new Array(20).fill(0), function (a, b) { setF({ lo: a, hi: b }); })),
+      field(T("Show", "Zeigen"), select(f.kind, [["", T("pictures + scenes", "Bilder + Szenen")], ["0", T("pictures", "Bilder")], ["1", T("scenes", "Szenen")]], function (v) { setF({ kind: v }); })),
+      field(T("Order", "Reihenfolge"), select(f.sort, [["sure", T("surest first", "sicherste zuerst")], ["unsure", T("most unsure first (teaches most)", "unsicherste zuerst (lehrt am meisten)")], ["stack", T("biggest stacks first", "größte Stapel zuerst")], ["new", T("newest first", "neueste zuerst")], ["views", T("most viewed first", "meistgesehene zuerst")], ["random", T("random", "zufällig")]],
+        function (v) { S.seed = Math.floor(Math.random() * 1e6); setF({ sort: v }); })),
+      field(T("They start", "Sie starten"), select(f.start, [["auto", T("as the AI thinks", "wie die KI meint")], ["yes", T("ticked", "angehakt")], ["no", T("not ticked", "nicht angehakt")]], function (v) { S.flip = {}; setF({ start: v }, true); drawFoot(); })),
+      field(T("Size", "Größe"), h("input", { type: "range", class: "tgr-size", min: 130, max: 560, step: 10, value: f.size, oninput: debounce(function (e) { setF({ size: +e.target.value }, true); drawFoot(); }, 60) })),
+      field(T("Near copies", "Fast gleiche"), select(f.stacks ? "1" : "", [["1", T("together", "zusammen")], ["", T("one by one", "einzeln")]], function (v) { setF({ stacks: !!v }); }))));
+    S.hint = h("div", { class: "tgr-hint" });
+    if (S.data) { box.appendChild(S.hint); drawHint(); }
+    S.grid = h("div", { class: "tgr-grid" });
+    box.appendChild(S.grid);
+    S.foot = h("div", { class: "tgr-foot" });
+    box.appendChild(S.foot);
+    drawFoot(); fit(); drawGrid(); drawFoot();
+  }
+  function drawHint() {
+    var f = S.f, acc = (S.data && S.data.acc) || {};
+    if (S.hint) add(clear(S.hint), [f.tags.map(function (t) {
+      var a = acc[t] || {};
+      return h("span", null, h("b", { text: tagName(t) }), a.right === null || a.right === undefined ? T(": nothing left here", ": hier nichts mehr offen") : [T(": about " + a.right + " % right here, ±" + a.margin, ": hier etwa " + a.right + " % richtig, ±" + a.margin),
+        h("span", { class: a.n < 20 ? "tgr-warn" : "tgr-dim" }, " (" + (a.n ? T(many(a.n, "answer", "answers") + " in this range", many(a.n, "Antwort", "Antworten") + " in diesem Bereich") : T("no answers yet", "noch keine Antworten")) + (a.n < 20 ? T(", still a guess", ", noch geschätzt") : "") + ")")]);
+    }), f.tags.length + (f.perf ? 1 : 0) > 1 && h("span", { class: "tgr-dim" }, T("Not ticked = not all of these. Nothing is said about a single one.", "Nicht angehakt = nicht alle davon. Über die einzelnen sagt das nichts."))]);
+  }
+  /* Often the AI is not sure about anything yet, above all with tags it only knows by a sentence. Then the way in is the likeliest ones. */
+  function nothingHere() {
+    var f = S.f, d = S.data || {}, top = -1, fresh = f.tags.some(function (t) { return S.st.tags.some(function (x) { return x.id === t && x.n < 20; }); });
+    (d.hist || []).forEach(function (n, i) { if (n) top = i; });
+    if (top < 0) return T("Nothing is open here any more. Choose something else.", "Hier ist nichts mehr offen. Wähle etwas anderes.");
+    return [h("p", null, T("Nothing is open in this range. The likeliest of the " + num(d.open) + " others reach about " + (5 * top + 5) + " %.", "In diesem Bereich ist nichts offen. Die wahrscheinlichsten der " + num(d.open) + " anderen erreichen etwa " + (5 * top + 5) + " %.")),
+      fresh && h("p", { class: "tgr-dim" }, T("The AI hardly knows this tag yet. Tick what fits on a page or two, then it has learned what you mean by it.", "Die KI kennt diesen Tag noch kaum. Hake auf ein, zwei Seiten an, was passt, dann hat sie gelernt, was du damit meinst.")),
+      h("button", { class: "tgr-b main", onclick: function () { setF({ lo: 0, hi: 100, sort: "sure" }); } }, T("Show the likeliest ones", "Die wahrscheinlichsten zeigen"))];
+  }
+  function drawGrid() {
+    var g = S.grid, f = S.f;
+    if (!g || S.tab !== "batch") return;
+    clear(g);
+    if (!S.page.length) {
+      var none = !((S.st && S.st.tags) || []).length;
+      g.appendChild(h("div", { class: "tgr-empty" }, S.loading || S.saving ? T("Loading …", "Lädt …") : none ? [T("No tag is switched on yet. ", "Noch ist kein Tag eingeschaltet. "), h("button", { class: "tgr-b", onclick: function () { go("tags"); } }, T("Choose tags", "Tags auswählen"))]
+        : f.tags.length || f.perf ? nothingHere()
+          : [T("Choose a tag or a performer. ", "Wähle einen Tag oder Darsteller. "), h("span", { class: "tgr-chips center" }, search(S.st.tags, "").slice(0, 40).map(function (t) { return h("button", { class: "tgr-b", onclick: function () { setF({ tags: [t.id] }); } }, t.name); }))]));
+      return;
+    }
+    var i = 0;
+    S.lines.forEach(function (l) { g.appendChild(h("div", { class: "tgr-linebox" }, l.items.map(function (x) { return tile.call(l, x, i++); }))); });
+  }
+  function drawFoot() {
+    var el = S.foot;
+    if (!el || S.tab !== "batch") return;
+    var yes = S.page.filter(ticked), d = S.data;
+    clear(el);
+    add(el, [h("button", { class: "tgr-b main", disabled: !S.page.length || S.loading, onclick: savePage }, T("Save page ", "Seite speichern "), h("kbd", null, "Enter")),
+      S.page.length > 0 && h("span", null, T(yes.length + " fit (" + num(count(yes)) + " with near copies), " + (S.page.length - yes.length) + " don't", yes.length + " passen (" + num(count(yes)) + " mit fast gleichen), " + (S.page.length - yes.length) + " nicht")),
+      h("button", { class: "tgr-b", disabled: !S.page.length, onclick: flipAll }, T("All / none ", "Alle / keine "), h("kbd", null, "A")), undoButton(),
+      h("span", { class: "grow" }), S.saving > 0 && h("span", { class: "tgr-dim", title: S.st && S.st.slow_by && S.st.slow_by.length ? T("Slow because of the plugin ", "Langsam wegen des Plugins ") + S.st.slow_by.join(", ") : "" }, S.saving > 1 ? T("saving " + S.saving + " pages …", "speichert " + S.saving + " Seiten …") : T("saving …", "speichert …")), d && h("span", { class: "tgr-dim" }, T(num(d.stacks) + " open in this range", num(d.stacks) + " offen in diesem Bereich")),
+      S.page.length > 0 && h("button", { class: "tgr-b link", onclick: acceptRest }, T("Accept the rest …", "Rest übernehmen …"))]);
+  }
+  function undoButton() {
+    var u = S.st && S.st.undo;
+    return h("button", { class: "tgr-b", disabled: !u && !S.saving, title: u && (!S.mine.length || S.mine[S.mine.length - 1] === u.id) ? u.label : "", onclick: function () { takeBack(); } }, T("Undo ", "Rückgängig "), h("kbd", null, "U"));
+  }
+
+  // ------------------------------------------------------------ single
+  var ORDERS = function () {
+    return [["gain", T("Most to gain: many sure tags at once", "Lohnt am meisten: viele sichere Tags auf einmal")], ["unsure", T("Teach the AI: where it is most unsure", "KI anlernen: wo sie am unsichersten ist")],
+      ["quick", T("Quick wins: clear cases first", "Schnell erledigt: klare Fälle zuerst")], ["stack", T("Biggest stacks first", "Größte Stapel zuerst")], ["rare", T("Rare tags first", "Seltene Tags zuerst")],
+      ["face", T("Unknown faces first", "Unbekannte Gesichter zuerst")], ["new", T("Newest first", "Neueste zuerst")], ["views", T("Most viewed first", "Meistgesehene zuerst")], ["random", T("Random", "Zufällig")]];
+  };
+  function setO(o, again) { Object.assign(S.o, o); store("single", S.o); if (again) { S.skip = []; S.next = null; S.from = null; loadOne(); } }
+  function within(p) { return S.o.mode === "all" || (S.o.mode === "within" && p >= S.o.lo - 0.5 && p <= S.o.hi + 0.5); }
+  function preselect() {
+    var x = S.one, all = S.o.mode === "all";
+    S.sel = {}; S.who = {}; S.off = {}; S.extra = [];
+    if (!x) return;
+    // With all tags switched on, one picture can have 60 likely ones. Nobody checks 60: the likeliest are listed, the
+    // others on a click, and only what was listed can count as "no".
+    var last = -1, sure = x.tags.filter(function (t) { return t.p >= 40; }).length, room = innerHeight < 850 ? 12 : 20;
+    if (S.o.mode === "within") x.tags.forEach(function (t, i) { if (within(t.p)) last = i; });
+    S.rows = Math.min(x.tags.length, Math.max(S.rows || 0, 10, Math.min(room, sure), last + 1));
+    listed(x).forEach(function (t) { if (within(t.p)) S.sel[t.id] = true; });
+    x.who.faces.forEach(function (f) { var c = f.cand[0]; if (!f.perf && c && (within(c.p) && (all ? c.p >= 1 : true))) S.who[f.face] = c.id; });
+  }
+  function listed(x) { return x.tags.slice(0, S.rows); }
+  function askNext(skip) { return api("next", { order: S.o.order, kind: S.o.kind === "" ? null : +S.o.kind, tag: S.o.tag ? S.o.tag.id : null, perf: S.o.perf ? S.o.perf.id : null, skip: skip, seed: S.oseed || 0 }); }
+  async function loadOne(row) {
+    var my = ++S.req;
+    try {
+      if (row !== undefined) await S.queue;              // another picture does not depend on what is still being saved
+      var d = row !== undefined ? await api("next", { row: row }) : S.next || await askNext(S.skip);
+      if (my !== S.req) return;
+      S.next = null; S.one = d.item; S.left = d.left; S.adds = []; S.rows = 0; preselect();
+      if (S.tab === "single") render();
+      if (S.one && row === undefined) {
+        var n = await askNext(S.skip.concat([S.one.row], S.one.more));
+        if (my === S.req) { S.next = n; if (n.item && n.item.kind === 0) { new Image().src = thumb(n.item); new Image().src = "/image/" + n.item.id + "/image"; } }
+      }
+    } catch (e) { oops(e); }
+  }
+  function saveOne() {
+    var x = S.one;
+    if (!x) return;
+    var yes = Object.keys(S.sel).filter(function (k) { return S.sel[k]; }).map(Number), names = [];
+    var no = S.o.rest === "no" ? listed(x).filter(function (t) { return !S.sel[t.id]; }).map(function (t) { return t.id; }) : [];
+    Object.keys(S.who).forEach(function (f) { if (S.who[f]) names.push({ perf: S.who[f], face: +f, yes: true }); });
+    Object.keys(S.off).forEach(function (k) { var p = k.split(":"); if (S.who[p[0]] !== +p[1]) names.push({ perf: +p[1], face: +p[0], yes: false }); });
+    S.extra.forEach(function (p) { names.push({ perf: p.id, yes: true }); });
+    var rows = rowsOf(x), k = names.filter(function (p) { return p.yes; }).length;
+    S.pending++;
+    S.queue = S.queue.then(function () { return api("solo", { rows: rows, yes: yes, no: no, people: names }); }).then(function (r) {
+      S.back[r.action] = x.row;
+      say(T(many(yes.length, "tag", "tags") + (k ? " and " + many(k, "name", "names") : "") + " saved" + (rows.length > 1 ? " on " + rows.length + " near copies." : "."), many(yes.length, "Tag", "Tags") + (k ? " und " + many(k, "Name", "Namen") : "") + " gespeichert" + (rows.length > 1 ? ", auf " + rows.length + " fast gleichen." : ".")), true);
+      refresh();
+    }).catch(function (e) {
+      S.next = null; S.skip = S.skip.filter(function (y) { return y !== x.row; });      // nothing was saved: show it again
+      if (S.tab === "single") loadOne(x.row);
+      oops(new Error(T("Not saved: ", "Nicht gespeichert: ") + e.message));
+    }).then(function () { S.pending--; });
+    S.skip.push(x.row); S.from = null; loadOne();
+  }
+  function skipOne() { if (S.one) { S.skip.push(S.one.row); S.from = null; loadOne(); } }
+  function pageSingle(box) {
+    var o = S.o, x = S.one;
+    box.appendChild(h("div", { class: "tgr-bar" }, field(T("Which one comes next", "Was kommt als Nächstes"), select(o.order, ORDERS(), function (v) { S.oseed = Math.floor(Math.random() * 1e6); setO({ order: v }, true); })),
+      field(T("Show", "Zeigen"), select(o.kind, [["", T("pictures + scenes", "Bilder + Szenen")], ["0", T("pictures", "Bilder")], ["1", T("scenes", "Szenen")]], function (v) { setO({ kind: v }, true); })),
+      field(T("Only with", "Nur mit"), h("div", { class: "tgr-chips" }, o.tag ? h("button", { class: "tgr-chip", onclick: function () { setO({ tag: null }, true); } }, o.tag.name, " ✕") : picker(T("tag …", "Tag …"), function (q) { return search(S.st.tags, q); }, function (t) { setO({ tag: { id: t.id, name: t.name } }, true); }),
+        o.perf ? h("button", { class: "tgr-chip who", onclick: function () { setO({ perf: null }, true); } }, o.perf.name, " ✕") : picker(T("performer …", "Darsteller …"), people, function (p) { setO({ perf: { id: p.id, name: p.name } }, true); }))),
+      h("span", { class: "grow" }), h("span", { class: "tgr-dim self" }, S.left ? T(num(S.left) + " to look at", num(S.left) + " anzusehen") : "")));
+    if (!x) { box.appendChild(h("div", { class: "tgr-empty" }, x === undefined || S.loading ? T("Loading …", "Lädt …") : T("Nothing left in this order. Choose another one.", "In dieser Reihenfolge ist nichts mehr offen. Wähle eine andere."))); S.foot = null; return; }
+    var med = media(x), side = h("div", { class: "tgr-side" });
+    box.appendChild(h("div", { class: "tgr-one" }, h("div", { class: "tgr-stage" }, med, h("div", { class: "tgr-cap" }, h("a", { href: link(x), target: "_blank", rel: "noopener", text: x.file || link(x) }),
+      x.more.length > 0 && h("span", null, T(" stands for " + (x.more.length + 1) + " nearly identical ones", " steht für " + (x.more.length + 1) + " fast gleiche")), x.has.length > 0 && h("div", null, T("Already tagged: ", "Schon getaggt: "), x.has.map(function (t) { return t.name; }).join(", ")))), side));
+    side.appendChild(drawNames(x));
+    side.appendChild(h("div", { class: "tgr-sel" }, h("span", { class: "tgr-lab" }, T("Select", "Auswählen")), [["within", T("within", "zwischen")], ["none", T("none", "keine")], ["all", T("all", "alle")]].map(function (m) {
+      return h("button", { class: "tgr-b" + (o.mode === m[0] ? " on" : ""), "aria-pressed": String(o.mode === m[0]), onclick: function () { setO({ mode: m[0] }); preselect(); render(); } }, m[1], " ", h("kbd", null, m[0] === "within" ? "W" : m[0] === "none" ? "N" : "A"));
+    }), range(o.lo, o.hi, null, function (a, b) { setO({ lo: a, hi: b, mode: "within" }); preselect(); render(); }), h("span", { class: "tgr-dim" }, T("stays for the next ones", "gilt auch für die nächsten"))));
+    var list = h("div", { class: "tgr-rows" });
+    listed(x).forEach(function (t, i) { list.appendChild(tagRow(t, i, med)); });
+    side.appendChild(list);
+    var hidden = x.tags.length - S.rows;
+    if (hidden > 0) side.appendChild(h("button", { class: "tgr-b link left", onclick: function () {
+      var from = S.rows;
+      S.rows = Math.min(x.tags.length, from + 20);
+      if (o.mode === "all") x.tags.slice(from, S.rows).forEach(function (t) { S.sel[t.id] = true; });
+      render();
+    } }, T("Show more: " + many(hidden, "tag", "tags") + ", " + pc(x.tags[S.rows].p) + " % and less", "Mehr zeigen: " + many(hidden, "Tag", "Tags") + " mit " + pc(x.tags[S.rows].p) + " % und weniger")));
+    if (!x.tags.length) list.appendChild(h("div", { class: "tgr-dim" }, T("No open suggestions for this one.", "Hier sind keine Vorschläge offen.")));
+    side.appendChild(h("div", { class: "tgr-chips" }, S.adds.map(function (t) { return h("button", { class: "tgr-chip", onclick: function () { S.adds = S.adds.filter(function (y) { return y !== t; }); delete S.sel[t.id]; render(); } }, t.name, " ✕"); }),
+      picker(T("+ another tag", "+ weiterer Tag"), async function (q) {
+        if (!S.tags) S.tags = (await api("tags")).tags;
+        return search(S.tags.filter(function (t) { return !x.tags.some(function (y) { return y.id === t.id; }) && !x.has.some(function (y) { return y.id === t.id; }); }), q);
+      }, function (t) { S.adds.push(t); S.sel[t.id] = true; render(); }), x.low > 0 && h("span", { class: "tgr-dim" }, T("Below 4 %: " + many(x.low, "tag", "tags") + ", not listed, stay open", "Unter 4 %: " + many(x.low, "Tag", "Tags") + ", nicht gelistet, bleiben offen"))));
+    if (x.desc) side.appendChild(h("div", { class: "tgr-desc" }, h("p", { text: x.desc }), x.written ? h("span", { class: "tgr-dim" }, T("In Stash's details field", "Steht in Stashs Details-Feld")) : h("button", { class: "tgr-b", onclick: async function () {
+      try { var r = await api("details", { rows: [x.row] }); x.written = r.written > 0; say(r.written ? T("Written to the details field.", "Ins Details-Feld geschrieben.") : T("The details field already holds another text, nothing changed.", "Im Details-Feld steht schon ein anderer Text, nichts geändert.")); render(); } catch (e) { oops(e); }
+    } }, T("Write to Stash's details", "In Stashs Details schreiben"))));
+    var n = Object.keys(S.sel).filter(function (k) { return S.sel[k]; }).length, k = Object.keys(S.who).filter(function (f) { return S.who[f]; }).length + S.extra.length, open = listed(x).filter(function (t) { return !S.sel[t.id]; }).length;
+    S.foot = h("div", { class: "tgr-foot" }, h("button", { class: "tgr-b main", onclick: saveOne }, T("Save and next ", "Speichern und weiter "), h("kbd", null, "Enter")), h("button", { class: "tgr-b", onclick: skipOne }, T("Skip ", "Überspringen "), h("kbd", null, "→")), undoButton(),
+      h("span", null, T(many(n, "tag", "tags") + ", " + many(k, "name", "names") + ". " + many(open, "other listed tag", "other listed tags") + " ", many(n, "Tag", "Tags") + ", " + many(k, "Name", "Namen") + ". " + many(open, "weiterer gelisteter Tag", "weitere gelistete Tags") + " "), select(o.rest, [["no", T("count as “no”", "zählen als „nein“")], ["open", T("stay open", "bleiben offen")]], function (v) { setO({ rest: v }); })));
+    box.appendChild(S.foot);
+  }
+  function tagRow(t, i, med) {
+    var on = !!S.sel[t.id];
+    return h("div", { class: "tgr-row" + (on ? " on" : "") }, h("button", { class: "tgr-rowb", "aria-pressed": String(on), onclick: function () { toggle(t.id); } }, h("kbd", null, i < 9 ? i + 1 : "·"), h("span", { class: "nm" }, on ? "✓ " : "", t.name),
+      h("span", { class: "tgr-meter" }, h("i", { style: "width:" + t.p + "%" })), h("span", { class: "tgr-n", title: T("margin of error, from " + t.n + " answers", "Fehlerspanne, aus " + t.n + " Antworten") }, pc(t.p) + " % ±" + t.m)),
+      t.at !== null && t.at !== undefined && h("button", { class: "tgr-b at", title: T("Jump to the moment", "Zur Stelle springen"), onclick: function () { med.currentTime = t.at; med.play && med.play().catch(function () {}); } }, "▶ " + mmss(t.at)));
+  }
+  function toggle(id) { S.sel[id] = !S.sel[id]; render(); }
+  /* Names on top: the same selection rules as for tags. Not sure or switched off: three candidates and "show more". */
+  function drawNames(x) {
+    var box = h("div", { class: "tgr-names" });
+    x.who.has.forEach(function (p) {
+      box.appendChild(h("div", { class: "tgr-row2" }, h("span", { class: "tgr-lab" }, T("Performer", "Darsteller")), h("b", { text: p.name }), h("span", { class: "tgr-dim" }, T("already in Stash", "schon in Stash")),
+        h("button", { class: "tgr-b link", onclick: async function () { try { var r = await api("person", { rows: rowsOf(x), drop: p.id }); say(r.removed ? T("Removed.", "Entfernt.") : "", true); loadOne(x.row); } catch (e) { oops(e); } } }, T("wrong, remove", "falsch, entfernen"))));
+    });
+    x.who.faces.filter(function (f) { return !f.perf; }).forEach(function (f) {
+      var pick = S.who[f.face], best = f.cand[0], row = h("div", { class: "tgr-row2" }, face(x, f, 46), h("span", { class: "tgr-lab" }, T("Performer", "Darsteller")));
+      function choose(k) {
+        var was = S.who[f.face];
+        if (was === k.id) { S.who[f.face] = null; S.off[f.face + ":" + k.id] = true; } else { S.who[f.face] = k.id; f.named = k; delete S.off[f.face + ":" + k.id]; }
+        render();
+      }
+      if (pick) {
+        var k = f.cand.concat(f.named ? [f.named] : []).find(function (c) { return c.id === pick; }) || best;
+        row.appendChild(h("span", { class: "tgr-cand on big" }, h("button", { "aria-pressed": "true", onclick: function () { choose(k); } }, "✓ ", k.name, k.p !== undefined && h("small", { text: " " + pc(k.p) + " %" }))));
+      } else {
+        var c = h("div", { class: "tgr-cands" });
+        candidates(c, f, S.more[f.face] || 3, choose, null, function () { return S.who[f.face]; });
+        row.appendChild(c);
+        if (f.seen > 1) row.appendChild(h("span", { class: "tgr-dim" }, T("seen in " + num(f.seen) + " items", "in " + num(f.seen) + " Bildern gesehen")));
+      }
+      row.appendChild(picker(T("other name …", "anderer Name …"), people, function (p) { f.named = p; S.who[f.face] = p.id; render(); }));
+      box.appendChild(row);
+    });
+    if (!x.who.faces.length) box.appendChild(h("div", { class: "tgr-row2" }, h("span", { class: "tgr-lab" }, T("Performer", "Darsteller")), !x.who.has.length && h("span", { class: "tgr-dim" }, T("no face found", "kein Gesicht gefunden")),
+      S.extra.map(function (p) { return h("button", { class: "tgr-chip who", onclick: function () { S.extra = S.extra.filter(function (y) { return y !== p; }); render(); } }, p.name, " ✕"); }), picker(T("add a name …", "Name hinzufügen …"), people, function (p) { S.extra.push(p); render(); })));
+    return box;
+  }
+
+  // ------------------------------------------------------------ tags
+  async function loadTags() { try { S.tags = (await api("tags")).tags; if (S.tab === "tags") render(); } catch (e) { oops(e); } }
+  function pageTags(box) {
+    var inp = h("input", { class: "tgr-in", type: "search", placeholder: T("Filter tags …", "Tags filtern …"), value: S.tagFilter, oninput: function () { S.tagFilter = inp.value; draw(); } });
+    box.appendChild(h("div", { class: "tgr-bar" }, field(T("Find", "Suchen"), inp), field(T("Show", "Zeigen"), select(S.tagShow, [["on", T("switched on", "eingeschaltete")], ["off", T("switched off", "ausgeschaltete")], ["all", T("all", "alle")]], function (v) { S.tagShow = v; store("tagShow", v); draw(); })),
+      field(T("Used at least", "Mindestens benutzt"), select(String(S.tagUsed), [["0", T("any", "egal")], ["5", "5 ×"], ["20", "20 ×"], ["100", "100 ×"]], function (v) { S.tagUsed = +v; draw(); })),
+      h("p", { class: "tgr-dim self grow" }, T("“Right” is calculated from your own answers for everything that is still open above 75 %. The margin shrinks with every answer. Tags about age, origin, family or who somebody is are never suggested.",
+        "„Richtig“ wird aus deinen Antworten berechnet, für alles, was über 75 % noch offen ist. Die Spanne wird mit jeder Antwort kleiner. Tags zu Alter, Herkunft, Familie oder wer jemand ist, werden nie vorgeschlagen."))));
+    var wrap = h("div", { class: "tgr-wrap" }), line = h("div", { class: "tgr-many" });
+    box.appendChild(line);
+    box.appendChild(wrap);
+    function draw() {
+      clear(wrap); clear(line); S.tagLine = null;
+      if (!S.tags) { wrap.appendChild(h("div", { class: "tgr-empty" }, T("Loading …", "Lädt …"))); return; }
+      var l = S.tags.filter(has(S.tagFilter)).filter(function (t) { return t.used >= S.tagUsed && (S.tagShow === "all" || (S.tagShow === "on") === !!t.on); }).sort(function (a, b) { return (b.on - a.on) || (b.open || 0) - (a.open || 0) || b.used - a.used; });
+      var off = l.filter(function (t) { return !t.on && !t.never; }), on = l.filter(function (t) { return t.on; });
+      S.tagLine = function () {
+        var b = S.st && S.st.busy && S.st.busy.tags;
+        clear(line);
+        if (b || S.switching) add(line, [h("progress", { max: b ? b[1] : 1, value: b ? b[0] : 0 }), h("span", null, b ? T("Preparing the tags: " + num(b[0]) + " of " + num(b[1]) + " …", "Bereite die Tags vor: " + num(b[0]) + " von " + num(b[1]) + " …") : T("One moment …", "Einen Moment …"))]);
+        else add(line, [h("span", { class: "tgr-dim" }, T(many(l.length, "tag", "tags"), many(l.length, "Tag", "Tags"))),
+          off.length > 1 && h("button", { class: "tgr-b", onclick: function () { switchMany(off, true); } }, T("Switch on all " + num(off.length), "Alle " + num(off.length) + " einschalten")),
+          on.length > 1 && h("button", { class: "tgr-b", onclick: function () { switchMany(on, false); } }, T("Switch off all " + num(on.length), "Alle " + num(on.length) + " ausschalten"))]);
+      };
+      S.tagLine();
+      var body = h("tbody");
+      l.slice(0, 250).forEach(function (t) {
+        var a = t.acc || {}, r = t.recipe || {}, tr = h("tr", null, h("td", null, t.never ? h("span", { class: "tgr-dim", title: t.never === "who" ? T("About who somebody is", "Darüber, wer jemand ist") : T("About the file or your work, not the picture", "Über die Datei oder deine Arbeit, nicht das Bild") }, "–")
+          : h("input", { type: "checkbox", checked: t.on, "aria-label": T("Suggest ", "Vorschlagen: ") + t.name, onchange: function (e) { switchTag(t, { on: e.target.checked }, e.target); } })),
+        h("td", null, h("b", { text: t.name })), h("td", { class: "tgr-n" }, num(t.used)), h("td", { class: "tgr-n" }, t.on && a.right !== null && a.right !== undefined ? a.right + " %" : "–"), h("td", { class: "tgr-n" }, t.on && a.margin ? "±" + a.margin : "–"),
+        h("td", { class: "tgr-n" + (t.on && t.n < 20 ? " tgr-warn" : "") }, t.on || t.n ? T(t.yes + " yes, " + (t.n - t.yes) + " no", t.yes + " ja, " + (t.n - t.yes) + " nein") : "–"), h("td", { class: "tgr-n" }, t.on ? num(t.open) : "–"),
+        h("td", { class: "tgr-look" }, t.never ? h("span", { class: "tgr-dim" }, T("never suggested", "wird nie vorgeschlagen")) : [(r.labels || []).join(", "), r.labels && r.labels.length ? " · " : "", h("i", { text: r.text ? "“" + r.text + "”" : "" })]),
+        h("td", null, !t.never && h("button", { class: "tgr-b link", onclick: function () { editTag(t); } }, T("Change", "Ändern")), t.on && h("button", { class: "tgr-b", onclick: function () { S.f.tags = [t.id]; S.f.perf = null; store("batch", S.f); go("batch"); } }, T("Review", "Prüfen"))));
+        body.appendChild(tr);
+      });
+      wrap.appendChild(h("table", { class: "tgr-table" }, h("thead", null, h("tr", null, [T("On", "An"), T("Tag", "Tag"), T("Used", "Benutzt"), T("Right", "Richtig"), T("Margin", "Spanne"), T("Your answers", "Deine Antworten"), T("Open above 75 %", "Offen über 75 %"), T("The AI looks for", "Die KI sucht"), ""].map(function (x, i) { return h("th", { text: x, class: i > 1 && i < 7 ? "tgr-n" : null }); }))), body));
+      if (!l.length) wrap.appendChild(h("div", { class: "tgr-empty" }, S.tagShow === "on" && !S.tagFilter ? [T("No tag is switched on. ", "Kein Tag ist eingeschaltet. "), h("button", { class: "tgr-b", onclick: function () { S.tagShow = "all"; render(); } }, T("Show all tags", "Alle Tags zeigen"))] : T("No tag found.", "Kein Tag gefunden.")));
+      if (l.length > 250) wrap.appendChild(h("p", { class: "tgr-dim" }, T("The first 250 of " + num(l.length) + ". Use the filter to see others.", "Die ersten 250 von " + num(l.length) + ". Nutze den Filter für andere.")));
+    }
+    draw();
+  }
+  async function switchMany(l, on) {                       // the first time, all those sentences are encoded: about 0.1 s per tag
+    S.switching = true;
+    if (S.tagLine) S.tagLine();
+    var poll = setInterval(function () { refresh(); }, 1500);
+    try {
+      var r = await api("tag", { ids: l.map(function (t) { return t.id; }), on: on });
+      say(on ? T(many(r.changed, "tag", "tags") + " switched on.", many(r.changed, "Tag", "Tags") + " eingeschaltet.") : T(many(r.changed, "tag", "tags") + " switched off. The answers stay.", many(r.changed, "Tag", "Tags") + " ausgeschaltet. Die Antworten bleiben."));
+    } catch (e) { oops(e); }
+    clearInterval(poll); S.switching = false;
+    await refresh(); await loadTags();
+  }
+  async function switchTag(t, o, el) {
+    if (el) el.disabled = true;
+    try { Object.assign(t, await api("tag", Object.assign({ id: t.id }, o))); await refresh(); await loadTags(); return true; } catch (e) { if (el) { el.disabled = false; el.checked = !el.checked; } oops(e); return false; }
+  }
+  function editTag(t) {
+    var r = t.recipe || {}, labels = (r.labels || []).slice(), chips = h("div", { class: "tgr-chips" }), txt = h("input", { class: "tgr-in full", type: "text", value: r.text || "", maxlength: 200 });
+    function draw() {
+      clear(chips);
+      add(chips, labels.map(function (l) { return h("button", { class: "tgr-chip", onclick: function () { labels = labels.filter(function (y) { return y !== l; }); draw(); } }, l, " ✕"); }));
+      chips.appendChild(picker(T("+ label", "+ Label"), function (q) { return q ? api("labels", { q: q }).then(function (d) { return d.labels.map(function (l) { return { id: l, name: l }; }); }) : []; }, function (l) { if (labels.indexOf(l.id) < 0) labels.push(l.id); draw(); }));
+    }
+    draw();
+    dialog(h("div", { class: "tgr-box" }, h("h3", null, T("What does the AI look for: ", "Wonach sucht die KI: "), t.name), h("label", null, T("Labels it knows (one of them is enough)", "Labels, die sie kennt (eines reicht)")), chips, h("label", null, T("Sentence in English that describes such a picture", "Englischer Satz, der so ein Bild beschreibt")), txt,
+      h("p", { class: "tgr-dim" }, T("Your answers stay. The AI starts from the new description and learns from them again.", "Deine Antworten bleiben. Die KI startet mit der neuen Beschreibung und lernt wieder daraus.")),
+      h("div", { class: "tgr-end" }, t.own && h("button", { class: "tgr-b", onclick: async function () { if (await switchTag(t, { recipe: {} })) closeDialog(); } }, T("Automatic again", "Wieder automatisch")), h("button", { class: "tgr-b", onclick: closeDialog }, T("Cancel", "Abbrechen")),
+        h("button", { class: "tgr-b main", onclick: async function () { if (await switchTag(t, { recipe: { labels: labels, text: txt.value, nude: r.nude } })) closeDialog(); } }, T("Save", "Speichern")))));
+  }
+
+  // ------------------------------------------------------------ search
+  async function find() {
+    if (S.q.trim().length < 2) return;
+    S.found = null; S.finding = true; render();
+    try { S.found = await api("find", { q: S.q }); } catch (e) { oops(e); }
+    S.finding = false; if (S.tab === "find") render();
+  }
+  function pageFind(box) {
+    var inp = h("input", { class: "tgr-in full", type: "search", value: S.q, placeholder: T("e.g. woman in a red dress on a balcony (English works best)", "z. B. woman in a red dress on a balcony (Englisch klappt am besten)"), oninput: function () { S.q = inp.value; }, onkeydown: function (e) { if (e.key === "Enter") { e.stopPropagation(); find(); } } });
+    box.appendChild(h("div", { class: "tgr-bar" }, field(T("Describe what you are looking for", "Beschreibe, was du suchst"), inp, "grow"), h("button", { class: "tgr-b main self", onclick: find }, T("Search", "Suchen"))));
+    var g = h("div", { class: "tgr-found" }), d = S.found;
+    box.appendChild(g);
+    if (S.finding) g.appendChild(h("div", { class: "tgr-empty" }, T("Searching …", "Sucht …")));
+    else if (d && !d.items.length) g.appendChild(h("div", { class: "tgr-empty" }, T("Nothing found.", "Nichts gefunden.")));
+    else if (d) d.items.forEach(function (x) {
+      g.appendChild(h("button", { style: "flex:" + aspect(x) + " 1 " + aspect(x) * 230 + "px;max-width:" + aspect(x) * 300 + "px", title: x.desc || "", onclick: function (e) { if (e.ctrlKey || e.metaKey) return window.open(link(x), "_blank"); S.from = x.row; S.tab = "single"; S.one = undefined; render(); loadOne(x.row); } },
+        still(x), x.words && h("span", { class: "tgr-badge" }, T("in the description", "in der Beschreibung"))));
+    });
+  }
+
+  // ------------------------------------------------------------ scan and settings
+  async function loadHistory() { try { S.history = (await api("history")).list; if (S.tab === "scan") render(); } catch (e) { oops(e); } }
+  var WHY = function (s) {
+    return { viewer: T("Paused, because somebody is viewing Stash", "Pause, weil gerade jemand Stash benutzt"), time: s.begin ? T("Waits until ", "Wartet bis ") + clockTime(s.begin) : T("The time was up", "Die Zeit war um"), profiles: T("Looks at the performers' profile pictures first", "Schaut zuerst die Profilbilder der Darsteller an") + (s.refs ? " (" + num(s.refs[0]) + " / " + num(s.refs[1]) + ")" : "") }[s.why] || s.why || "";
+  };
+  function scanCard() {
+    var s = (S.st && S.st.scan) || {}, run = ["running", "paused", "starting"].indexOf(s.state) >= 0, n = (s.done || 0) + (s.failed || 0), names = { running: T("Scanning", "Scannt"), paused: T("Paused", "Pause"), starting: T("Starting", "Startet"), done: T("Finished", "Fertig"), stopped: T("Stopped", "Gestoppt"), error: T("Stopped with an error", "Mit Fehler gestoppt"), idle: T("No scan running", "Kein Scan läuft") };
+    return h("div", { class: "tgr-card" }, h("h3", null, names[s.state] || s.state, s.phase === "describe" && run ? T(": descriptions", ": Beschreibungen") : ""), WHY(s) && h("p", { class: s.state === "error" ? "tgr-warn" : "tgr-dim" }, WHY(s)),
+      s.total > 0 && [h("div", { class: "tgr-prog" }, h("i", { style: "width:" + 100 * n / s.total + "%" })), h("p", null, num(n) + T(" of ", " von ") + num(s.total), s.failed ? T(", " + s.failed + " failed", ", " + s.failed + " fehlgeschlagen") : "", s.per_min ? T(" · " + s.per_min + " per minute · about " + dur(s.left_s) + " left", " · " + s.per_min + " pro Minute · noch etwa " + dur(s.left_s)) : "")],
+      s.device && h("p", { class: "tgr-dim" }, s.device === "cpu" ? T("Runs on the processor", "Läuft auf dem Prozessor") : T("Runs on the graphics card", "Läuft auf der Grafikkarte") + (s.temp ? " (" + s.temp + " °C)" : "")),
+      run && h("button", { class: "tgr-b danger", onclick: async function (e) { e.target.disabled = true; try { await api("scan", { stop: true }); } catch (x) { oops(x); } refresh(true); } }, T("Stop", "Stoppen")));
+  }
+  function askDetails(on, n) {
+    dialog(h("div", { class: "tgr-box" }, h("h3", null, on ? T("Write the descriptions to Stash?", "Die Beschreibungen in Stash schreiben?") : T("Take the descriptions out of Stash?", "Die Beschreibungen aus Stash herausnehmen?")),
+      h("p", null, on ? T(num(n) + " descriptions go into the details fields, but only where the field is empty. You can take them out again.", num(n) + " Beschreibungen kommen in die Details-Felder, aber nur, wo das Feld leer ist. Du kannst sie wieder herausnehmen.")
+        : T("The details field of " + num(n) + " pictures and scenes is emptied where it still holds exactly the text of the AI. What you wrote or changed stays.", "Bei " + num(n) + " Bildern und Szenen wird das Details-Feld geleert, wenn dort noch genau der Text der KI steht. Was du geschrieben oder geändert hast, bleibt.")), lasts(n),
+      h("div", { class: "tgr-end" }, h("button", { class: "tgr-b", "data-focus": "1", onclick: closeDialog }, T("Cancel", "Abbrechen")), h("button", { class: "tgr-b main", onclick: function () { closeDialog(); startJob("details", { all: on }); } }, on ? T("Write", "Schreiben") : T("Take out", "Herausnehmen")))));
+  }
+  function pageScan(box) {
+    var st = S.st;
+    if (!st) return;
+    var i = st.items, o = Object.assign({ what: "both", order: "new", limit: 5000, from: "", until: "", daily: false, idle: true, look: true, describe: false, cores: 3 }, S.scan), s = st.scan || {}, run = ["running", "paused", "starting"].indexOf(s.state) >= 0;
+    function keep(k, conv) { return function (e) { var t = e.target; S.scan[k] = t.type === "checkbox" ? t.checked : conv ? conv(t.value) : t.value; store("scan", S.scan); if (k === "daily" || k === "all") render(); }; }
+    function box_(k, text, dis) { return h("label", { class: "tgr-check" }, h("input", { type: "checkbox", checked: o[k], disabled: dis, onchange: keep(k) }), text); }
+    var all = o.limit === 0, limit = h("input", { class: "tgr-num w", type: "number", min: 1, step: 100, value: all ? 5000 : o.limit, disabled: all, onchange: keep("limit", function (v) { return Math.max(1, Math.round(+v) || 5000); }) });
+    var form = h("div", { class: "tgr-card" }, h("h3", null, T("New scan", "Neuer Scan")),
+      h("div", { class: "tgr-form" }, field(T("What", "Was"), select(o.what, [["both", T("pictures and scenes", "Bilder und Szenen")], ["pictures", T("pictures", "Bilder")], ["scenes", T("scenes", "Szenen")]], function (v) { S.scan.what = v; store("scan", S.scan); })),
+        field(T("How many", "Wie viele"), h("div", { class: "tgr-chips" }, limit, h("label", { class: "tgr-check" }, h("input", { type: "checkbox", checked: all, onchange: function (e) { S.scan.limit = e.target.checked ? 0 : 5000; store("scan", S.scan); render(); } }), T("all", "alle")))),
+        field(T("Which first", "Welche zuerst"), select(o.order, [["new", T("newest", "neueste")], ["untagged", T("untagged ones", "ungetaggte")], ["views", T("most viewed", "meistgesehene")], ["random", T("random mix", "zufällige Mischung")], ["old", T("oldest", "älteste")]], function (v) { S.scan.order = v; store("scan", S.scan); })),
+        field(T("Start", "Start"), h("input", { class: "tgr-in", type: "time", value: o.from, title: T("empty = now", "leer = jetzt"), onchange: keep("from") })), field(T("Until", "Bis"), h("input", { class: "tgr-in", type: "time", value: o.until, title: T("empty = until it is done", "leer = bis er fertig ist"), onchange: keep("until") })),
+        field(T("Processor cores", "Prozessorkerne"), select(String(o.cores), [["1", "1"], ["2", "2"], ["3", "3"], ["4", "4"]], function (v) { S.scan.cores = +v; store("scan", S.scan); }))),
+      h("div", { class: "tgr-form down" }, box_("idle", T("Only while nobody is viewing Stash (goes on " + st.settings.idle_minutes + " minutes after the last click)", "Nur solange niemand Stash benutzt (weiter " + st.settings.idle_minutes + " Minuten nach dem letzten Klick)")),
+        box_("daily", T("Every day at these times, until everything is done (needs start and end)", "Jeden Tag zu diesen Zeiten, bis alles fertig ist (braucht Start und Ende)")), box_("look", T("Look for tags and names", "Tags und Namen suchen")),
+        box_("describe", st.describer ? T("Write descriptions (slow, afterwards)", "Beschreibungen schreiben (langsam, danach)") : T("Write descriptions (model not installed)", "Beschreibungen schreiben (Modell nicht installiert)"), !st.describer)),
+      h("button", { class: "tgr-b main", disabled: run || !st.ready, onclick: async function () {
+        try { await api("scan", { opts: { what: o.what, order: o.order, limit: o.limit, from: o.from, until: o.until, daily: o.daily, idle: o.idle, look: o.look, describe: o.describe && st.describer, cores: o.cores } }); say(T("Scan started.", "Scan gestartet.")); setTimeout(function () { refresh(true); }, 700); } catch (e) { oops(e); }
+      } }, run ? T("A scan is already running", "Es läuft schon ein Scan") : T("Start scan", "Scan starten")));
+    var lib = h("div", { class: "tgr-card" }, h("h3", null, T("Library", "Bibliothek")), [[T("Pictures", "Bilder"), i.pictures], [T("Scenes", "Szenen"), i.scenes]].map(function (r) { return [h("p", null, r[0] + ": " + num(r[1][1]) + T(" of ", " von ") + num(r[1][0]) + T(" scanned", " gescannt")), h("div", { class: "tgr-prog" }, h("i", { style: "width:" + 100 * r[1][1] / Math.max(1, r[1][0]) + "%" }))]; }),
+      h("p", { class: "tgr-dim" }, T(num(st.faces) + " faces, " + num(st.descs) + " descriptions" + (st.descs_in ? ", " + num(st.descs_in) + " of them in Stash's details fields" : ""), num(st.faces) + " Gesichter, " + num(st.descs) + " Beschreibungen" + (st.descs_in ? ", " + num(st.descs_in) + " davon in Stashs Details-Feldern" : ""))),
+      st.descs > 0 && h("div", { class: "tgr-chips" }, st.descs_open > 0 && h("button", { class: "tgr-b", onclick: function () { askDetails(true, st.descs_open); } }, T("Write " + num(st.descs_open) + " to Stash's details …", num(st.descs_open) + " in Stashs Details schreiben …")),
+        st.descs_in > 0 && h("button", { class: "tgr-b link", onclick: function () { askDetails(false, st.descs_in); } }, T("take them out again …", "wieder herausnehmen …")),
+        h("label", { class: "tgr-check" }, h("input", { type: "checkbox", checked: st.settings.details, onchange: function (e) { setting({ details: e.target.checked }); } }), T("Always write new ones there", "Neue immer dort eintragen"))),
+      (st.slow_by || []).length > 0 && h("p", { class: "tgr-warn" }, T("Saving is slow" + (st.pace > 0.03 ? " (" + (Math.round(st.pace * 100) / 100) + " s per picture)" : "") + ": the plugin " + st.slow_by.join(", ") + " starts a program for every changed picture. If you do not need it, switch it off in Settings > Plugins.",
+        "Speichern ist langsam" + (st.pace > 0.03 ? " (" + String(Math.round(st.pace * 100) / 100).replace(".", ",") + " s je Bild)" : "") + ": Das Plugin " + st.slow_by.join(", ") + " startet für jedes geänderte Bild ein Programm. Wenn du es nicht brauchst, schalte es unter Einstellungen > Plugins aus.")), i.failed > 0 && h("p", null, T(num(i.failed) + " could not be read. ", num(i.failed) + " waren nicht lesbar. "), h("button", { class: "tgr-b link", onclick: async function () { try { await api("scan", { again: true }); refresh(true); } catch (e) { oops(e); } } }, T("Try again next time", "Beim nächsten Mal nochmal"))),
+      h("p", { class: "tgr-dim" }, st.sync.state === "running" ? T("Reading Stash's library: ", "Liest Stashs Bibliothek: ") + num(st.sync.done) + " / " + num(st.sync.total) : st.sync.state === "error" ? T("Sync failed: ", "Abgleich fehlgeschlagen: ") + st.sync.error : st.sync.at ? T("In step with Stash since ", "Abgeglichen um ") + clockTime(st.sync.at) : "", " ",
+        st.sync.state !== "running" && h("button", { class: "tgr-b link", onclick: async function () { S.st.sync = { state: "running", done: 0, total: 0 }; render(); try { await api("sync", {}); } catch (e) { oops(e); } refresh(true); } }, T("now", "jetzt"))));
+    var out = st.settings.leave_out;
+    async function setting(x) { try { S.st.settings = await api("settings", x); await refresh(true); } catch (e) { oops(e); } }
+    var set = h("div", { class: "tgr-card" }, h("h3", null, T("Rules", "Regeln")), h("label", null, T("Leave out completely: everything with one of these tags (private people)", "Ganz auslassen: alles mit einem dieser Tags (private Personen)")),
+      h("div", { class: "tgr-chips" }, out.map(function (t) { return h("button", { class: "tgr-chip", title: T("Remove", "Entfernen"), onclick: function () { setting({ leave_out: out.filter(function (y) { return y !== t; }) }); } }, t, " ✕"); }), picker(T("+ tag", "+ Tag"), async function (q) { if (!S.tags) S.tags = (await api("tags")).tags; return search(S.tags.filter(function (t) { return out.indexOf(t.name) < 0; }), q); }, function (t) { setting({ leave_out: out.concat([t.name]) }); })),
+      h("p", { class: "tgr-dim" }, T("No suggestions, no names, no descriptions for them (" + num(i.left_out) + " items). Performers who appear there are never suggested (" + num(st.private) + ").", "Keine Vorschläge, keine Namen, keine Beschreibungen dafür (" + num(i.left_out) + " Einträge). Darsteller, die dort vorkommen, werden nie vorgeschlagen (" + num(st.private) + ").")),
+      h("label", { class: "tgr-check" }, h("input", { type: "checkbox", checked: st.settings.faces, onchange: function (e) { setting({ faces: e.target.checked }); } }), T("Recognize performers by their face", "Darsteller am Gesicht erkennen")),
+      h("label", { class: "tgr-check" }, T("Somebody counts as viewing for", "Jemand gilt als anwesend für"), h("input", { class: "tgr-num", type: "number", min: 1, max: 120, value: st.settings.idle_minutes, onchange: function (e) { setting({ idle_minutes: +e.target.value || 5 }); } }), T("minutes after the last click", "Minuten nach dem letzten Klick")));
+    var hist = h("div", { class: "tgr-card" }, h("h3", null, T("What was saved", "Was gespeichert wurde")), !S.history ? T("Loading …", "Lädt …") : !S.history.length ? T("Nothing yet.", "Noch nichts.") : h("div", { class: "tgr-hist2" }, S.history.map(function (a) {
+      return h("div", { class: a.undone ? "gone" : "" }, h("span", { class: "tgr-dim" }, new Date(a.ts * 1000).toLocaleString([], { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" })), h("span", { class: "grow", text: a.label }), a.undone ? h("span", { class: "tgr-dim" }, T("taken back", "zurückgenommen")) : h("button", { class: "tgr-b link", onclick: function () { takeBack(a.id); } }, T("Undo", "Rückgängig")));
+    })));
+    box.appendChild(h("div", { class: "tgr-cards" }, scanCard(), form, lib, set, hist));
+    S.foot = null;
+  }
+
+  // ------------------------------------------------------------ frame
+  var TABS = function () { return [["batch", T("Batch", "Viele")], ["single", T("Single", "Einzeln")], ["tags", "Tags"], ["find", T("Search", "Suche")], ["scan", T("Scan & rules", "Scan & Regeln")]]; };
+  function go(tab) {
+    S.tab = tab; store("tab", tab); closePop(); closeDialog(); render();
+    if (tab === "batch") loadBatch(); else if (tab === "single") { S.next = null; loadOne(); } else if (tab === "tags") loadTags(); else if (tab === "scan") { loadHistory(); refresh(true); }
+  }
+  function render() {
+    var r = S.root;
+    if (!r) return;
+    var y = r.scrollTop, focus = document.activeElement && r.contains(document.activeElement) && document.activeElement.type === "search" ? document.activeElement : null, caret = focus && focus.selectionStart;
+    clear(r); S.grid = S.foot = S.hint = null;
+    var st = S.st, s = st && st.scan;
+    r.appendChild(h("div", { class: "tgr-head" }, h("b", { text: T("Tag Review", "Tag Review") }), h("div", { class: "tgr-tabs", role: "tablist" }, TABS().map(function (t) { return h("button", { role: "tab", "aria-selected": String(S.tab === t[0]), onclick: function () { go(t[0]); } }, t[1]); })),
+      h("span", { class: "grow" }), st && st.learning && h("span", { class: "tgr-dim" }, T("learning …", "lernt …")), s && (s.state === "running" || s.state === "paused") && h("button", { class: "tgr-b link", onclick: function () { go("scan"); } }, (s.state === "running" ? T("scanning ", "scannt ") : T("scan paused ", "Scan pausiert ")) + num(s.done + s.failed) + " / " + num(s.total))));
+    var box = h("div", { class: "tgr-body " + S.tab });
+    r.appendChild(S.jobEl = h("div", { class: "tgr-many job" }));
+    r.appendChild(box);
+    drawJob();
+    if (S.loggedOut) box.appendChild(h("div", { class: "tgr-empty" }, T("Your Stash login has expired. ", "Deine Stash-Anmeldung ist abgelaufen. "), h("a", { class: "tgr-b main", href: "/login?returnURL=" + encodeURIComponent(ROUTE) }, T("Log in", "Anmelden"))));
+    else if (S.down) box.appendChild(h("div", { class: "tgr-empty" }, h("p", null, T("The Tag Review service does not answer at ", "Der Tag-Review-Dienst antwortet nicht unter "), h("code", { text: base() }), "."), h("p", { class: "tgr-dim" }, T("Is it installed (setup.sh) and running? Is its port open in the firewall? The port can be changed in Settings > Plugins.", "Ist er installiert (setup.sh) und läuft er? Ist sein Port in der Firewall offen? Den Port änderst du unter Einstellungen > Plugins.")), h("button", { class: "tgr-b", onclick: function () { start(); } }, T("Try again", "Nochmal versuchen"))));
+    else if (!st || !st.ready) box.appendChild(h("div", { class: "tgr-empty" }, st && st.busy && st.busy !== "loading" ? st.busy : T("The service is loading the library …", "Der Dienst lädt die Bibliothek …")));
+    else if (st.few && (S.tab === "batch" || S.tab === "single")) box.appendChild(h("div", { class: "tgr-empty" }, h("p", null, T("Nothing to review yet. The AI needs about 150 scanned pictures (or the end of a smaller scan) before it can judge.", "Noch gibt es nichts zu prüfen. Die KI braucht etwa 150 gescannte Bilder (oder das Ende eines kleineren Scans), bevor sie urteilen kann.")), h("button", { class: "tgr-b main", onclick: function () { go("scan"); } }, T("To the scan", "Zum Scan"))));
+    else ({ batch: pageBatch, single: pageSingle, tags: pageTags, find: pageFind, scan: pageScan }[S.tab] || pageBatch)(box);
+    r.scrollTop = y;
+    if (focus) { var f = r.querySelector('input[type="search"]'); if (f) { f.focus(); try { f.setSelectionRange(caret, caret); } catch (e) { /* not a text field */ } } }
+  }
+  async function refresh(draw) {
+    try {
+      var before = S.st;
+      S.st = await api("state");
+      watchJob(); drawJob();
+      if (!before || !before.ready !== !S.st.ready || !before.few !== !S.st.few || draw) render();
+      else if (S.tab === "tags") { if (S.tagLine) S.tagLine(); }
+      else if (S.tab === "batch") { drawFoot(); if (S.data && !S.loading && !S.saving && learned() !== S.known) renew(); }
+      else if (S.tab === "scan" && !(document.activeElement && /INPUT|SELECT/.test(document.activeElement.tagName) && S.root.contains(document.activeElement))) render();
+    } catch (e) { /* shown by the page itself */ }
+  }
+  async function start() {
+    await configure();
+    await refresh(true);
+    if (!S.st) return;
+    if (!S.st.ready) { setTimeout(function () { if (S.root) start(); }, 1500); return; }
+    S.f.tags = S.f.tags.filter(function (t) { return S.st.tags.some(function (y) { return y.id === t; }); });
+    if (S.o.tag && !S.st.tags.some(function (y) { return y.id === S.o.tag.id; })) S.o.tag = null;
+    go(S.tab);
+  }
+  function onKey(e) {
+    var t = e.target, k = e.key.toLowerCase();
+    if (e.key === "Escape") { closeDialog(); closePop(); return; }
+    if (S.dialog || e.ctrlKey || e.metaKey || e.altKey || (t && /INPUT|SELECT|TEXTAREA/.test(t.tagName) && t.type !== "range" && t.type !== "checkbox")) return;
+    if (k === "enter" && t && t.tagName === "BUTTON" && !t.closest(".tgr-foot")) return;                 // a focused button does its own thing
+    var hit = true;
+    if (k === "u") takeBack();
+    else if (S.tab === "batch") { if (k === "enter") savePage(); else if (k === "a") flipAll(); else hit = false; }
+    else if (S.tab === "single" && S.one) {
+      if (k === "enter") saveOne(); else if (k === "arrowright") skipOne();
+      else if (k === "a" || k === "n" || k === "w") { setO({ mode: { a: "all", n: "none", w: "within" }[k] }); preselect(); render(); }
+      else if (/^[1-9]$/.test(k) && S.one.tags[k - 1]) toggle(S.one.tags[k - 1].id); else hit = false;
+    } else hit = false;
+    if (hit) { e.preventDefault(); e.stopPropagation(); }
+  }
+  var onSize = debounce(function () { if (S.tab === "batch" && S.data) { fit(); drawGrid(); drawFoot(); } }, 150);
+  function onClick(e) { if (S.pop && !S.pop.contains(e.target)) closePop(); }
+
+  function mount(el) {
+    S.root = el;
+    var top = el.getBoundingClientRect().top + window.scrollY;
+    el.style.setProperty("--top", Math.round(top) + "px");
+    render(); start();
+    document.addEventListener("keydown", onKey);
+    document.addEventListener("click", onClick);
+    window.addEventListener("resize", onSize);
+    S.timer = setInterval(function () { if (document.visibilityState === "visible") refresh(); }, 4000);
+  }
+  function unmount() {
+    S.root = null; clearInterval(S.timer); closePop(); closeDialog();
+    document.removeEventListener("keydown", onKey); document.removeEventListener("click", onClick); window.removeEventListener("resize", onSize);
+  }
+
+  function open(ev) {
+    var hist = window.PluginApi && window.PluginApi.utils && window.PluginApi.utils.history;
+    if (ev) { if (ev.ctrlKey || ev.metaKey) return; ev.preventDefault(); }
+    if (hist && hist.push) hist.push(ROUTE);
+    else { window.history.pushState({}, "", ROUTE); window.dispatchEvent(new PopStateEvent("popstate")); }
+  }
+  function register() {
+    var P = window.PluginApi, R = P && P.React;
+    if (!R || !P.register || !P.register.route) return false;
+    P.register.route(ROUTE, function () {
+      var ref = R.useRef(null);
+      R.useEffect(function () { if (ref.current) mount(ref.current); return unmount; }, []);
+      return R.createElement("div", { ref: ref, className: "tgr-root" });
+    });
+    P.patch.before("MainNavBar.MenuItems", function (props) {
+      var a = R.createElement("div", { key: "tag-review-nav", className: "col-4 col-sm-3 col-md-2 col-lg-auto nav-link" }, R.createElement("a", {
+        href: ROUTE, onClick: open, className: "minimal p-4 p-xl-2 d-flex d-xl-inline-block flex-column justify-content-between align-items-center btn btn-primary"
+      }, R.createElement("span", null, "Tag Review")));
+      return [Object.assign({}, props, { children: [].concat(props.children || [], [a]) })];
+    });
+    return true;
+  }
+  if (!register()) { var tries = 0, wait = setInterval(function () { if (register() || ++tries > 50) clearInterval(wait); }, 100); }
+})();
