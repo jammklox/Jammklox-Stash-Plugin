@@ -7,10 +7,11 @@ build_site.sh               zips plugins/*/ + writes index.yml (GitHub Pages, .g
 plugins/erome-nudostar-importer/
 plugins/beta-safe/
 plugins/image-duplicate-checker/
+plugins/stack-hub/
+plugins/stashai-local/
+plugins/tag-review/
 docs/
 ```
-
-Section 3 covers the Image Duplicate Checker.
 
 ---
 
@@ -302,3 +303,67 @@ Read-only status page `/stack-hub` for the services around Stash. Stdlib only.
 - `stashai-local.js` is the compiled plugin from stashapp/CommunityScripts (AGPL-3.0). Only two places differ, both marked "Changed from the original": the server address (`http://<host of the page>:7860`) and `gradioCall`. To take over a new upstream version, apply these two changes again.
 - `server/server.py`: `POST /tags` and `/markers`, one inference at a time (lock), batches of 8, answers readable only for pages of the same host (`Origin` check). The model comes from a pinned revision with a hash check in the `Dockerfile` and is never committed (no licence stated).
 - Tests: `tests/test_stashai_server.py` (fake model).
+
+## 6. Tag Review (`tag-review`)
+
+**What it does:** suggests tags and performers for every picture and scene, learns from the answers, optional descriptions. User docs: [plugins/tag-review/README.md](../plugins/tag-review/README.md). The heavy part is an own service, because it keeps scores for the whole library in memory (a plugin process per call could not).
+
+```
+browser (route /tag-review) ──POST /api/<name>──► service :9996 (aiohttp, systemd) ──GraphQL──► Stash
+                                                   ├─ worker process: SigLIP 2, JoyTag, faces (processor or Vulkan card)
+                                                   └─ llama-server on 127.0.0.1:9995 (only while descriptions are written)
+```
+
+| File (`service/tagreview/`) | Role |
+|---|---|
+| `server.py` | HTTP. Every request needs a valid Stash login (`session` cookie or `ApiKey`, asked at Stash and cached for 60 s). Pages of other hosts are refused (`Origin`), and so are public addresses while Stash has no login. Ends itself when the plugin version on disk changes |
+| `service.py` | sync with Stash (by `updated_at`), `decide()` = the only place that writes tags and names, undo, learning loop, search, details |
+| `brain.py` | everything in memory: fingerprints (memmap), scores per tag (`uint16`, 60000 = 100 %), filters, orders, stacks. Hundreds of tags are scored in one pass over the fingerprints (`_plan`, `_logits`, `_score`) |
+| `learn.py` | per tag: a Bayesian logistic regression on top of the first guess, strength chosen by cross-validation over folders, softened by its own uncertainty, then calibration; `quality()` = the margin on the page |
+| `recipes.py` | what a tag looks for (JoyTag labels, a sentence, NudeNet classes), and `why_never()`: tags that are never suggested |
+| `people.py` | faces: reference = profile picture and confirmed faces; candidates; groups of unknown faces. Compares again only what changed, `people.npz` keeps the result for the next start |
+| `scan.py` | amount, order, time window, "nobody is viewing", crash recovery, resume. Engines: `LookEngine` (worker) and `TextEngine` (descriptions) |
+| `worker.py` | child process. JSON lines in, `<II` lengths + JSON + float16 arrays out. Checks at the start that the card gives the same results as the processor |
+| `describe.py` | prompt with JoyTag's sure labels as notes, starts and stops llama-server |
+| `store.py` | SQLite (`answers`, `not_all`, `actions` for undo, `faces`, `descs` …), `feats.py`: `prints.f16`, 1536 half floats per picture or frame |
+
+### Rules that must stay
+
+- **Only `decide()`, `undo()` and `details()` write to Stash**, all on a click. A scan never does.
+- **An action records only what it changed itself** (Stash is asked before every save), so undo never removes an older tag.
+- **One change per item** (`stash.change()`): tags and names of a picture go to Stash together, because plugins with an `Image.Update.Post` hook start a program per change (0.1 s and more each).
+- **Long saves are jobs** (`start_job()`): "accept the rest", big undos and all descriptions run in parts in the background, `state.job` tells the page how far they are. Every part is complete in itself, so stopping or a crash leaves nothing half done.
+- **In single mode only listed tags count as "no".** With hundreds of tags switched on nobody checks them all.
+- **A save is all or nothing.** What `decide()` is about to write is noted first (`half` in table `meta`). If Stash fails in the middle or the power goes out, the part that arrived is taken back, at the latest at the next sync.
+- **"Not ticked" with several tags goes to `not_all`**, never to `answers`. Other suggestions of a picture are never confirmed on the way. "Accept the rest" (`src='rest'`) never trains.
+- **Items with a "leave out" tag** get no fingerprint, face or description, and performers on them are `private`: no reference, never a candidate.
+- **JoyTag is split** (`models.split_joytag`): the scan stores its last layer (768 numbers), the 5,813 labels are one matrix product away. A new tag needs no new scan.
+
+### Honest percentages
+
+People answer the surest pictures first, so the answers are nearly all "yes", and a plain model becomes sure of everything. Three things in `learn.py` prevent that; each one has a test that fails without it (`test_margin_is_honest`):
+
+- `soften()`: the logit is divided by its own uncertainty (MacKay's formula). `variance()` gets that from the 8 directions that explain most of the answers, so it costs 8 more multiplications per item.
+- `quality()`: where answers are missing, the prediction counts like 4 answers, and this part of the error **adds up** over the 5 % steps instead of averaging out.
+- `worth()`: ten answers from one folder count less than ten from ten folders.
+
+Checked with 130 simulated tags on real fingerprints: the margin promises 90 %. Before, the truth was inside it in 42 to 79 % of the cases, now in 82 to 98 % (91 % on average, depending on what was answered and which range is shown).
+
+### Speed: nobody waits
+
+Measured with 260,000 items and 250,000 faces: a page takes 10 to 40 ms, also while the AI is learning. That only works because of three rules:
+
+- **Three executors** in `service.py`: `fast()` for pages, `slow()` for learning and scan results (one thread), `write()` for decisions (one thread). Never send a decision through `slow()`, it would wait until the learning is done.
+- **Calculate outside the lock**, take it only to swap in the result. A loop that takes the lock again and again starves the pages just as badly (measured: 24 s).
+- **Lock order: `store` before `brain` or `people`**, never the other way round, or two threads block each other for good.
+
+### Scan and crashes
+
+If the worker dies, everything that was in work is tried again one by one. An item that kills it twice alone is marked as failed. Four deaths without a success in between mean that the card is to blame: the processor goes on. Ten mean that nothing works: the scan ends with a message, and no file is blamed.
+
+### Debugging
+
+- `journalctl -u tag-review -f`; `curl -H "ApiKey: …" localhost:9996/api/state`.
+- Data in `/var/lib/tag-review`. Deleting `prints.f16` and `tag-review.db` starts from zero (the answers are gone too).
+- `TAG_REVIEW_BIND=127.0.0.1 TAG_REVIEW_DATA=… sh service/run.sh` runs it without systemd.
+- Tests: `tests/test_tag_review.py` (rules, learning, names, login check, broken saves, undo, sync, scan, long saves, all with a simulated Stash and scanner; needs numpy, aiohttp and onnxruntime, takes 12 s).

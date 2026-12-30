@@ -1,0 +1,24 @@
+name: Tag Review
+description: Suggests tags, performers and descriptions for pictures and scenes and lets you confirm them quickly, many at a time in a grid or one by one. Learns from your answers, shows how reliable every tag is, and never changes anything without a click. Runs on your own machine and needs the Tag Review service (one-time sudo bash setup.sh).
+version: 0.1.0
+url: https://github.com/jammklox/Jammklox-Stash-Plugin
+
+settings:
+  servicePort:
+    displayName: Service port
+    description: Port of the Tag Review service (setup.sh --port). 0 or empty uses 9996.
+    type: NUMBER
+  serviceUrl:
+    displayName: Service address (optional)
+    description: Only needed if the service runs behind a reverse proxy, e.g. https://stash.example.org/tag-review. Empty uses the same host as Stash with the port above.
+    type: STRING
+
+ui:
+  javascript:
+    - ui/tag-review.js
+  css:
+    - ui/tag-review.css
+  csp:
+    connect-src:
+      - "http://*:9996"
+      - "https://*:9996"

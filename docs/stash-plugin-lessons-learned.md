@@ -14,6 +14,7 @@ Notes from building the plugins in this repo against **Stash v0.32**. Where a no
 - **Credentials:** `server_connection` contains `SessionCookie` (the cookie name is `session`), `Port` and `Scheme`. In practice the `ApiKey` is not reliably there. To authenticate GraphQL calls, send `Cookie: session=<value>`.
 - **Plugin settings** (`settings:` in the yml) only support BOOLEAN, NUMBER and STRING. Read them with `configuration { plugins(include: ["<id>"]) }`. Anything more complex (presets, lists) belongs in the plugin's own SQLite database.
 - **Hooks** (`Image.Create.Post` …) fire during scans, but they spawn one process per object. For bulk imports, poll GraphQL by `updated_at` instead.
+  - **Hooks of other plugins slow down your own writes.** Stash waits for every `*.Update.Post` hook before it answers a mutation, also inside `bulkImageUpdate`: 60 pictures took 0.03 s without and 6 to 8 s with one Python plugin that has such a hook. So: one mutation per object with everything in it (tags and performers together), at most about 100 objects per request, long jobs in the background with progress, and never let the page wait for a save. `{ plugins { name enabled hooks { hooks } } }` tells who it is.
 
 ## Jobs and the queue
 
@@ -29,6 +30,8 @@ Notes from building the plugins in this repo against **Stash v0.32**. Where a no
 - **Folder- and zip-based galleries can't be changed.** `imageUpdate(gallery_ids: …)` fails for the whole mutation with "cannot change contents of folder-based gallery". Only add images to galleries that have neither `folder` nor `files`.
 - **`imagesDestroy(delete_file: true)` never deletes files inside zip archives.** The image is gone from Stash, but the zip stays as it is. A normal rescan skips the unchanged zip, so the image only comes back once the zip changes.
 - **Without `delete_file`, removed images come back with the next scan.** The file is still in the library.
+- **Thumbnails can be empty files.** Stash then answers `/image/{id}/thumbnail` with 200, `image/jpeg` and 0 bytes, although the original is fine (seen on 0.2 % of a big library). Code that reads thumbnails needs the original as a fallback, in the page through `img.onerror`. Stash makes a new thumbnail once the empty file is deleted.
+- **`bulkImageUpdate` / `bulkSceneUpdate` with `tag_ids: {ids, mode: ADD | REMOVE}`** changes tags without reading them first, so nobody else's change gets lost. The same works for `performer_ids` (verified).
 - **Image phashes** (Generate → "Image perceptual hashes", since v0.31) are fingerprints of type `phash` on the `ImageFile`: `fingerprint(type: "phash")` returns 16 hex digits.
   - They are `goimagehash.PerceptionHash` values, so the Hamming distance works as it does for scenes.
   - `VideoFile`s of image clips carry *video* phashes, which can't be compared with image phashes.
@@ -52,6 +55,12 @@ Notes from building the plugins in this repo against **Stash v0.32**. Where a no
   - `fn` receives the original render arguments, with `next` as the **last** argument. Use `args.pop()`.
   - Render the original as its **own component**, e.g. `e(Player, {next, args})` where `Player = p => p.next.apply(null, p.args)`.
   - Calling `next()` inline inside your own component mixes its hooks with yours. React then crashes ("Something went wrong") as soon as you switch between your UI and the original (verified, ScenePlayer).
+- **Prefix every CSS class of your own.** Stash loads Bootstrap, so a class called `col`, `row` or `card` silently gets Bootstrap's widths and margins (verified, Tag Review).
+- **A plugin page may talk to its own service on another port** (verified, Tag Review):
+  - Allow the address in the yml: `ui: csp: connect-src: [http://*:9996, https://*:9996]`. For pictures nothing is needed, Stash already sends `img-src data: *`.
+  - `fetch(…, {credentials: "include"})` sends Stash's `session` cookie along, because cookies don't care about the port. The service forwards it to `/graphql` to check the login, so it needs no login of its own.
+  - The service has to answer with CORS headers for exactly this origin (`Access-Control-Allow-Credentials: true` doesn't work with `*`). Accept only the same host name, and only `application/json` in POSTs, so that other websites can't trigger anything.
+  - Refuse public addresses (also in `X-Forwarded-For`) while Stash has no login. Stash does that itself, but to Stash every request of the service looks local.
 - **There is no patchable `Lightbox` component.** Covering every image surface by patching is whack-a-mole. Beta Safe solves this with a proxy instead.
 - **Stash builds absolute media URLs from the request's `Host` header**, e.g. `paths.thumbnail = http://<host>/image/1/thumbnail?t=…`. A proxy must forward `Host` unchanged, and then all media URLs come back through the proxy (verified).
 - **A fresh Stash install shows a "Release Notes" modal** on the first page load. UI tests have to close it.
@@ -85,6 +94,12 @@ Notes from building the plugins in this repo against **Stash v0.32**. Where a no
 - **Debian/Ubuntu ship Python without `ensurepip`.** `python3 -m venv` needs the `python3-venv` package, so a one-time root step is unavoidable. Do everything else as the Stash user.
 - **systemd:** `PartOf=stash.service` plus `WantedBy=stash.service` (and `After=`) makes a helper start and stop with Stash. `Restart=always` brings it back after it exits itself, which is how the self-restart after a plugin update works (verified).
 - **Keep a helper's venv owned by the service user**, so it can `pip install` changed requirements itself. Beta Safe's `run.sh` compares a sha of `requirements.txt` for this.
+- **Finding Stash from the host:** with Stash in Docker, `localhost:9999` may be closed on the host. `GET /healthz` answers without a login, so a setup script can try `127.0.0.1` and every address of `hostname -I` (verified).
+- **A locked-down unit** (`ProtectSystem=strict`, `ProtectHome=read-only`, `ReadWritePaths=<data folder>`) needs `XDG_CACHE_HOME` inside the data folder, or libraries that keep a cache in the home folder fail.
+- **Old graphics cards can run ONNX models:** `onnxruntime-ep-webgpu` works over Vulkan, also on cards that CUDA and ROCm don't support. A card from 2015 was 4 to 5 times as fast as a 4-core processor, with the same results (verified).
+  - The service user needs the groups `render` and `video`.
+  - It also offers the software renderer as an "adapter", which is 30 times slower than the processor. Measure each adapter before using it.
+  - Run the model in a process of its own: a driver crash takes the process with it.
 - **Keep data outside the plugin folder**, because plugin updates replace that folder. Use `/var/lib/<name>` or `<config dir>/plugin_data/<id>`.
 
 ## Testing (with a throwaway Stash, your real one stays untouched)
@@ -108,7 +123,7 @@ Notes from building the plugins in this repo against **Stash v0.32**. Where a no
   - On Windows without Python or Node, a small PowerShell script with `System.Net.WebSockets.ClientWebSocket` works as the CDP driver (steps as JSON: go, js, shot). Windows PowerShell 5.1 reads such JSON files as ANSI, so keep them ASCII (`←` instead of `←`).
     - PowerShell variables are case-insensitive: a `$plan` variable must not be called `$steps` when the script has a `[string]$Steps` parameter, or the array is silently turned into a string.
     - Set the viewport with `Emulation.setDeviceMetricsOverride`. Headless Edge otherwise renders a narrow mobile layout.
-    - Windows reaches a WSL Stash through the WSL IP (`hostname -I`), not `127.0.0.1`.
+    - Windows reaches a WSL Stash at `localhost` (verified) or through the WSL IP (`hostname -I`), but not always at `127.0.0.1`.
   - Playwright's Chromium in WSL needs `libatomic1` (sudo). Windows Edge over CDP avoids that.
   - Set the cookies with `Network.setCookie`, collect `Runtime.exceptionThrown`, and take screenshots.
   - Kill Edge with `taskkill /T` (plain `terminate()` leaves child processes behind).

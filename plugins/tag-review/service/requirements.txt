@@ -1,0 +1,8 @@
+aiohttp>=3.9,<4
+av>=13
+numpy>=1.26
+onnx>=1.16
+onnxruntime>=1.24.4
+onnxruntime-ep-webgpu>=0.6; platform_machine == "x86_64"
+Pillow>=10.0
+tokenizers>=0.20,<1
