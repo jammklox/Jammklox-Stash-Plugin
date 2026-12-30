@@ -9,17 +9,18 @@ Every Stash tag gets a recipe automatically; the user can edit it on the Tags ta
 
 import re
 
-# Never suggested, whatever the library calls it: age, origin, family, who somebody is, and tags that
-# are about the file or the user's work instead of the picture.
-WHO = re.compile(
+# Never suggested, whatever the library calls it, and the user cannot allow it either: age, origin, family,
+# relationships, orientation.
+LOCKED = re.compile(
     r"\b(teens?|teenage\w*|young\w*|old|older|mature|milfs?|cougar|granny|college|school\w*|student|babysitter|"
     r"loli\w*|shota\w*|child\w*|kids?|toddler|baby|minor|underage\w*|virgin|innocent|"
     r"trans\w*|shemale|ladyboy|femboy|gay|straight|bi|bisexual|futanari|"
     r"asian|latinas?|ebony|black girl|black on white|white girl|interracial|bbc|brazilian|german|japanese|indian|arab|"
     r"russian|korean|chinese|thai|european|american|"
     r"mom|mother|mommy|dad|daddy|son|sister|brother|step\w*|family|cousin|aunt|wife|husband|girlfriend|boyfriend|"
-    r"friends?|ex|irl|hotwife|homewrecker|midget|"
-    r"candid|spy|voyeur|nudify|leaked?|amateur)\b", re.I)
+    r"friends?|ex|irl|hotwife|homewrecker|midget)\b", re.I)
+# Not suggested until the user allows the tag: how a picture came about, and tags about the file or the user's work.
+WHO = re.compile(r"\b(candid|spy|voyeur|nudify|leaked?|amateur)\b", re.I)
 WORK = re.compile(
     r"\b(import|unedited|edit|background|for learning|social media|caption|compilation|audio only|interactive|"
     r"virtual reality|vr|pmv|hd|4k|1080p|720p|stream|snapchat|instagram|onlyfans|reddit|erome\w*|parody|softcore|"
@@ -318,13 +319,20 @@ KNOWN = _parse()
 
 
 def why_never(name, aliases=()):
-    """Reason why the AI never suggests this tag ("who" / "work"), or ""."""
+    """Reason why the AI does not suggest this tag by itself ("locked" / "who" / "work"), or ""."""
     n = _norm(name)
     if n in KNOWN:
         return ""
+    if LOCKED.search(n):
+        return "locked"
     if WHO.search(n):
         return "who"
     return "work" if WORK.search(n) else ""
+
+
+def can_allow(name, aliases=()):
+    """May the user allow a tag that why_never() blocks? Aliases count too, because auto() looks for them as well."""
+    return not any(LOCKED.search(x) or BAD_TEXT.search(x) for a in (name, *(aliases or ())) for x in (a, _norm(a)))
 
 
 def auto(name, aliases, vocab):

@@ -35,6 +35,7 @@ from .swipe import Swipe
 
 log = logging.getLogger("tag-review")
 SETTINGS = {"leave_out": [], "faces": True, "idle_minutes": 5, "details": False, "rush": True, "inbox_from": 0, "no_markers": [],
+            "allowed": [],                                             # ids of tags that recipes.why_never() blocks and the user has allowed
             "mute": [], "hide": []}                                    # genders (people.GENDERS): never asked about | their pictures are not shown
 PLACE = {"tag_ids": ("item_tags", "tag"), "performer_ids": ("item_perfs", "perf")}         # Stash's name of a field -> our table and column
 
@@ -67,6 +68,7 @@ class Service:
         self.filters, self.stats = Filters(self.stash, self.brain), Stats(self)
         self.settings = dict(SETTINGS, **(self.store.get("settings") or {}))
         self.viewer.minutes = self.settings["idle_minutes"]
+        self.brain.allowed = set(self.settings["allowed"])
         self.people.mute, self._shown = set(self.settings["mute"]), None
         self.quick, self.heavy, self.saver = ThreadPoolExecutor(2), ThreadPoolExecutor(1), ThreadPoolExecutor(1)    # pages | learning, scan results | decisions
         self.save_lock, self.sync_lock = asyncio.Lock(), asyncio.Lock()
@@ -248,9 +250,13 @@ class Service:
                     r = self.store.one("SELECT on_, recipe, own FROM tags WHERE id=?", (i,))
                     b.tags[i] = Tag(i, name, al, used, False, json.loads(r[1]) if r[1] else None, bool(r[2]))
                 else:
-                    t.name, t.aliases, t.used, t.never = name, al, used, recipes.why_never(name, al)
+                    t.name, t.aliases, t.used = name, al, used
+                b.judge(b.tags[i])
             for i in [i for i in b.tags if i not in seen]:
                 del b.tags[i]
+            renamed = [t.id for t in b.tags.values() if t.on and t.never]
+        if renamed:                                                    # the new name is one of those that are not suggested
+            b.set_tags(renamed, False)
 
     def _save_perfs(self, perfs, asked):
         """asked: when Stash was asked. Who was created, deleted or got a picture by us since then stays as we know it."""
@@ -882,6 +888,11 @@ class Service:
                 d = self.store.one("SELECT text FROM descs WHERE row=?", (r,))
                 out.append(dict(b.item(r), row=r, words=r in hit, z=round(float((s[r] - m) / sd), 1), desc=d and d[0]))
         return {"items": out, "in_text": len(hit)}
+
+    async def allow(self, tid, yes):
+        await self.slow(self.brain.allow, tid, yes)
+        self.settings["allowed"] = sorted(self.brain.allowed)
+        self.store.put("settings", self.settings)
 
     async def switch(self, ids, on):
         """Many tags at once. The first time, every new sentence has to be encoded, which takes a moment."""

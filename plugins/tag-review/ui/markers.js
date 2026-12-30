@@ -126,7 +126,7 @@
         return t.have ? h("span", { class: "tgr-fact" }, "✓ ", t.name) : h("button", { class: "tgr-opt" + (whole[t.id] ? " on" : ""), "aria-pressed": String(!!whole[t.id]), onclick: function () { whole[t.id] = !whole[t.id]; touched = true; paint(); } }, t.name, h("small", { text: " " + kit.pc(t.p) + " %" }));
       }))),
       h("div", { class: "tgr-names" }, !all && lanes.length > 12 && h("button", { class: "tgr-b", onclick: function () { all = true; player.draw(); paint(); } }, T("Show all " + lanes.length + " tags", "Alle " + lanes.length + " Tags zeigen")),
-        kit.picker(T("+ another tag as a lane", "+ weiterer Tag als Spur"), async function (q) { if (!S.tags) S.tags = (await kit.api("tags")).tags; return kit.search(S.tags.filter(function (t) { return t.never !== "who"; }), q); }, function (t) {
+        kit.picker(T("+ another tag as a lane", "+ weiterer Tag als Spur"), async function (q) { if (!S.tags) S.tags = (await kit.api("tags")).tags; return kit.search(S.tags.filter(function (t) { return t.never !== "who" && t.never !== "locked"; }), q); }, function (t) {
           var l = lanes.find(function (y) { return y.id === t.id; }) || { id: t.id, name: t.name, segs: [] };
           lanes = [l].concat(lanes.filter(function (y) { return y !== l; })); touched = true; player.select(l, null); player.note(T("Drag on the lane, or press M at the start and at the end.", "Zieh auf der Spur, oder drück M am Anfang und am Ende."));
         }),
