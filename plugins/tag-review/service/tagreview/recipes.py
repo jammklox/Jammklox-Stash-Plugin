@@ -9,18 +9,19 @@ Every Stash tag gets a recipe automatically; the user can edit it on the Tags ta
 
 import re
 
-# Never suggested, whatever the library calls it, and the user cannot allow it either: age, origin, family,
-# relationships, orientation.
-LOCKED = re.compile(
-    r"\b(teens?|teenage\w*|young\w*|old|older|mature|milfs?|cougar|granny|college|school\w*|student|babysitter|"
-    r"loli\w*|shota\w*|child\w*|kids?|toddler|baby|minor|underage\w*|virgin|innocent|"
+# Never suggested, whatever the library calls it, and the user cannot allow it either: minors and youth (BAD_TEXT counts too).
+LOCKED = re.compile(r"\b(teens?|teenage\w*|preteen\w*|young\w*|school\w*|loli\w*|shota\w*|child\w*|kids?|toddlers?|baby|babies|"
+                    r"minors?|underage\w*|jailbait|barely legal)\b", re.I)
+# Not suggested until the user allows the tag: age, origin, family, who somebody is, how a picture came about,
+# and tags about the file or the user's work.
+WHO = re.compile(
+    r"\b(old|older|mature|milfs?|cougar|granny|college|student|babysitter|virgin|innocent|"
     r"trans\w*|shemale|ladyboy|femboy|gay|straight|bi|bisexual|futanari|"
     r"asian|latinas?|ebony|black girl|black on white|white girl|interracial|bbc|brazilian|german|japanese|indian|arab|"
     r"russian|korean|chinese|thai|european|american|"
     r"mom|mother|mommy|dad|daddy|son|sister|brother|step\w*|family|cousin|aunt|wife|husband|girlfriend|boyfriend|"
-    r"friends?|ex|irl|hotwife|homewrecker|midget)\b", re.I)
-# Not suggested until the user allows the tag: how a picture came about, and tags about the file or the user's work.
-WHO = re.compile(r"\b(candid|spy|voyeur|nudify|leaked?|amateur)\b", re.I)
+    r"friends?|ex|irl|hotwife|homewrecker|midget|"
+    r"candid|spy|voyeur|nudify|leaked?|amateur)\b", re.I)
 WORK = re.compile(
     r"\b(import|unedited|edit|background|for learning|social media|caption|compilation|audio only|interactive|"
     r"virtual reality|vr|pmv|hd|4k|1080p|720p|stream|snapchat|instagram|onlyfans|reddit|erome\w*|parody|softcore|"
@@ -323,7 +324,7 @@ def why_never(name, aliases=()):
     n = _norm(name)
     if n in KNOWN:
         return ""
-    if LOCKED.search(n):
+    if LOCKED.search(n) or BAD_TEXT.search(n):
         return "locked"
     if WHO.search(n):
         return "who"
