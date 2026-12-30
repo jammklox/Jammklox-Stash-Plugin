@@ -13,6 +13,7 @@ from urllib.parse import urlsplit
 from aiohttp import web
 
 from .config import read_version
+from .filters import Gone
 from .stash import StashError
 
 log = logging.getLogger("tag-review")
@@ -110,6 +111,10 @@ class Server:
         r = await fn(q, req)
         return r if isinstance(r, web.StreamResponse) else web.json_response(r, dumps=lambda o: json.dumps(o, default=float))
 
+    async def only(self, q):
+        """What the chosen filters match (None: none chosen)."""
+        return await self.svc.filters.pick([str(k) for k in q.get("filter") or ()])
+
     # ---------------------------------------------------------------- reading
     async def do_state(self, q, req):
         return dict(await self.svc.fast(self.svc.state), version=self.version)
@@ -123,11 +128,41 @@ class Server:
         q["tags"], q["perf"] = ints(q.get("tags")), q.get("perf") or None
         if not q["tags"] and not q["perf"]:
             raise ValueError("choose a tag or a performer")
-        return await self.svc.fast(self.svc.page, q)
+        return await self.svc.fast(self.svc.page, q, await self.only(q))
 
     async def do_next(self, q, req):
         self.svc.viewer.seen()
-        return await self.svc.fast(self.svc.next, q)
+        r = await self.svc.fast(self.svc.next, q, await self.only(q))
+        if r["item"] and q.get("details"):
+            r["item"]["details"] = await self.svc.details_of(r["item"]["row"])
+        return r
+
+    async def do_describe(self, q, req):
+        """A description for the picture on the screen, now. yes and no: the tags as they are ticked at the moment."""
+        self.svc.viewer.seen()
+        return await self.svc.describe_now(int(q["row"]), ints(q.get("yes")), ints(q.get("no")), str(q.get("size") or "normal"), bool(q.get("again")))
+
+    async def do_filters(self, q, req):
+        """Stash's saved filters."""
+        return {"list": await self.svc.filters.table()}
+
+    async def do_filter(self, q, req):
+        """How much do these filters match? fresh: ask Stash again about these; age: about those asked longer ago (seconds).
+        Filters that no longer exist are left out."""
+        keys, fresh, gone = [str(k) for k in q.get("keys") or ()], q.get("fresh") or (), []
+        while True:
+            try:
+                await self.svc.filters.use([k for k in keys if k in fresh], 0)
+                await self.svc.filters.use(keys, q.get("age"))
+                break
+            except Gone as exc:
+                gone.append(exc.key)
+                keys.remove(exc.key)
+        return dict(await self.svc.fast(self.svc.filters.info, keys), gone=gone)
+
+    async def do_stats(self, q, req):
+        self.svc.viewer.seen()
+        return await self.svc.stats.get(bool(q.get("fresh")))
 
     async def do_tags(self, q, req):
         return {"tags": await self.svc.fast(self.svc.brain.table)}
@@ -142,7 +177,7 @@ class Server:
     async def do_people(self, q, req):
         if q.get("face"):
             return {"list": await self.svc.fast(self.svc.people.more, int(q["face"]), int(q.get("skip", 0)), int(q.get("n", 6)))}
-        return {"list": self.svc.people.search(str(q.get("q", "")), 14)}
+        return {"list": await self.svc.fast(self.svc.people.search, str(q.get("q", "")), min(500, int(q.get("n", 60))), int(q.get("skip", 0)), bool(q.get("waiting")))}
 
     async def do_find(self, q, req):
         self.svc.viewer.seen()
@@ -187,11 +222,21 @@ class Server:
         return await self.svc.decide("batch", votes, rest, "%s: %d yes, %d no" % (" + ".join(names), n, sum(len(g) for g in q.get("no") or ())))
 
     async def do_solo(self, q, req):
-        rows = ints(q["rows"])
+        """One picture and its near copies. desc: {text, how: "set" or "add" (below what is there), was: what the page saw there,
+        mine: written or changed by the user} or {no: true}; copies get the text only where nothing is there yet."""
+        rows, d, texts = ints(q["rows"]), q.get("desc"), {}
+        if d and d.get("no"):
+            texts = {r: None for r in rows}
+        elif d and str(d.get("text") or "").strip():
+            text, was = str(d["text"]).strip()[:20000], str(d.get("was") or "")
+            for i, r in enumerate(rows):
+                old = "" if i else was
+                texts[r] = {"text": text, "was": old, "mine": bool(d.get("mine")), "new": old.rstrip() + "\n\n" + text if d.get("how") == "add" and old.strip() else text}
         votes = [{"rows": rows, "tag": int(t), "yes": True} for t in q.get("yes") or ()] + [{"rows": rows, "tag": int(t), "yes": False} for t in q.get("no") or ()]
         votes += [{"rows": rows, "perf": int(p["perf"]), "face": p.get("face"), "yes": bool(p.get("yes", True))} for p in q.get("people") or ()]
-        label = "one by one: %d tags, %d names" % (len(q.get("yes") or ()), sum(bool(p.get("yes", True)) for p in q.get("people") or ()))
-        return await self.svc.decide("solo", votes, (), label, seen=rows)
+        n = {"tag": len(q.get("yes") or ()), "name": sum(bool(p.get("yes", True)) for p in q.get("people") or ())}
+        label = ["%d %s%s" % (k, what, "" if k == 1 else "s") for what, k in n.items() if k] + ["description"] * bool(texts.get(rows[0]))
+        return await self.svc.decide("solo", votes, (), "one by one: " + (", ".join(label) or "nothing fits"), seen=rows, texts=texts)
 
     async def do_person(self, q, req):
         """Correct a name right in the grid."""
@@ -213,8 +258,8 @@ class Server:
 
     async def do_rest(self, q, req):
         """Accept everything that is left in the range. First call: only what it would do."""
-        tags, perf = ints(q.get("tags")), q.get("perf") or None
-        rows, est = await self.svc.fast(lambda: self.svc.brain.rest(tags, perf, self.svc.pp(perf), q.get("kind"), q.get("lo", 60), q.get("hi", 100)))
+        tags, perf, only = ints(q.get("tags")), q.get("perf") or None, await self.only(q)
+        rows, est = await self.svc.fast(lambda: self.svc.brain.rest(tags, perf, self.svc.pp(perf), q.get("kind"), q.get("lo", 60), q.get("hi", 100), only))
         if not q.get("go"):
             return est
         if q["go"] != est["count"]:

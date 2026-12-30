@@ -16,9 +16,11 @@ import numpy as np
 from . import describe, recipes
 from .brain import FULL, NUDE, Brain, Tag
 from .feats import SIG, Feats
+from .filters import Filters
 from .people import People
 from .scan import Scan, Viewer
 from .stash import PART, Stash, StashError
+from .stats import Stats
 from .store import Store
 
 log = logging.getLogger("tag-review")
@@ -50,6 +52,7 @@ class Service:
         self.brain = Brain(self.store, self.feats, cfg.model_dir)
         self.people = People(self.store, self.brain, os.path.join(cfg.data_dir, "people.npz"))
         self.stash, self.viewer, self.scan = Stash(cfg), Viewer(), Scan(self)
+        self.filters, self.stats = Filters(self.stash, self.brain), Stats(self)
         self.settings = dict(SETTINGS, **(self.store.get("settings") or {}))
         self.viewer.minutes = self.settings["idle_minutes"]
         self.quick, self.heavy, self.saver = ThreadPoolExecutor(2), ThreadPoolExecutor(1), ThreadPoolExecutor(1)    # pages | learning, scan results | decisions
@@ -85,6 +88,7 @@ class Service:
             t.cancel()
         if self.scan.engine:
             await self.scan.engine.stop()
+        await self.describer.stop()
         if self.scan.task:
             self.scan.task.cancel()
         try:
@@ -126,6 +130,8 @@ class Service:
     async def _learn_loop(self):
         while True:
             await asyncio.sleep(1)
+            if self.describer.idle():
+                await self.describer.stop()
             if not self.brain.ready:
                 continue
             wait = time.time() - self.last_save
@@ -357,17 +363,19 @@ class Service:
             await self.slow(fn)
 
     # ----------------------------------------------------------- descriptions
-    def _facts(self, row):
-        """JoyTag's labels for all frames, and the moment with the most sure labels."""
+    def _facts(self, row, yes=(), no=()):
+        """JoyTag's labels for all frames, and the moment with the most sure labels. yes, no: tags the user has ticked or not."""
         b = self.brain
+        sure = [b.tags[t].name for t in yes if t in b.tags and not b.tags[t].never]
+        drop = {x for t in no if t in b.tags and b.tags[t].recipe for x in b.tags[t].recipe["labels"]}
         X = self.feats.block(int(b.fs[row]), int(b.fs[row]) + int(b.fc[row]))[:, SIG:]
         P = 1 / (1 + np.exp(-(X @ b.HW.T + b.hb)))
         k = int((P >= describe.SURE).sum(1).argmax())
-        return describe.notes(b.names, np.sort(P, axis=0)[-min(2, len(P)):].mean(0)), k
+        return describe.notes(b.names, np.sort(P, axis=0)[-min(2, len(P)):].mean(0), sure=sure, drop=drop), k
 
-    async def describe_row(self, row):
+    async def describe_row(self, row, yes=(), no=(), **how):
         b = self.brain
-        facts, k = await self.fast(self._facts, row)
+        facts, k = await self.fast(self._facts, row, yes, no)
         if b.kind[row] == 0:
             url, h = "%s/image/%d/thumbnail" % (self.cfg.stash_url, int(b.id[row])), {"ApiKey": self.cfg.api_key} if self.cfg.api_key else {}
             async with self.stash.http.get(url, headers=h, allow_redirects=False) as r:
@@ -380,14 +388,35 @@ class Service:
         else:
             t = self.store.q("SELECT t FROM frames WHERE row=? ORDER BY f", (row,))[k][0]
             jpeg = await asyncio.to_thread(self.frame, row, t)
-        return await self.describer.ask(jpeg, facts, bool(b.kind[row]))
+        return await self.describer.ask(jpeg, facts, bool(b.kind[row]), **how)
+
+    async def describe_now(self, row, yes=(), no=(), size="normal", again=False):
+        """A text for the picture that is open in single mode. It is kept if there was none; otherwise the page decides."""
+        b, d = self.brain, self.describer
+        if not d.available():
+            raise ValueError("the describing model is not installed")
+        if b.skip[row] or b.gone[row] or b.fc[row] < 1 or size not in describe.SIZES:
+            raise ValueError("no description for this one")
+        if not await self.scan.lend():
+            raise ValueError("busy: the scan is using the graphics card")
+        d.until = time.time() + describe.KEEP
+        await d.start(self.store.get("device") != "cpu")
+        text = await self.describe_row(row, yes, no, size=size, again=again)
+        d.until = time.time() + describe.KEEP
+        if not text:
+            raise ValueError("the describing model gave no answer")
+        if not self.store.one("SELECT 1 FROM descs WHERE row=?", (row,)):
+            await self.described(row, text)
+        return {"text": text}
 
     async def described(self, row, text):
-        def save():
-            with self.store:
-                self.store.x("INSERT OR REPLACE INTO descs (row, text, model, ts) VALUES (?, ?, ?, ?)", (row, text, "vlm", time.time()))
-                self.store.x("INSERT OR REPLACE INTO descs_fts (rowid, text) VALUES (?, ?)", (row, text))
-        await self.slow(save)
+        await self.slow(self._put_text, row, text, "vlm", 0)
+
+    def _put_text(self, row, text, by, written):
+        """Our description of an item, also for the search. written: see the table in store.py."""
+        with self.store:
+            self.store.x("INSERT OR REPLACE INTO descs (row, text, model, ts, written) VALUES (?, ?, ?, ?, ?)", (row, text, by, time.time(), written))
+            self.store.x("INSERT OR REPLACE INTO descs_fts (rowid, text) VALUES (?, ?)", (row, text))
 
     def frame(self, row, t, width=640):
         """One frame of a scene as JPEG."""
@@ -420,16 +449,18 @@ class Service:
         h = self.store.get("half")
         if h:
             log.warning("taking back a save that broke off")
-            await self._revert(h["add"], h["del"])
+            await self._revert(h["add"], h["del"], h.get("text", ()))
             self.store.x("DELETE FROM meta WHERE key='half'")
 
-    async def decide(self, src, votes, not_all=(), label="", drop=(), seen=(), act=None):
+    async def decide(self, src, votes, not_all=(), label="", drop=(), seen=(), act=None, texts=None):
         """Save decisions. Writes to Stash first; if that fails, nothing is remembered. act: add to this earlier step.
 
         votes    [{"rows": [first, near copies...], "tag" or "perf": id, "yes": bool, "face": id or None}]
         not_all  [{"rows": [...], "keys": ["t5", "p7"]}]
         drop     [{"rows": [...], "perf": id}]   remove a wrong performer that Stash already has
         seen     rows that are done in single mode
+        texts    {row: {"text": ours, "new": the whole details field, "was": what the page saw there, "mine": bool}}
+                 or {row: None} = no description wanted. If Stash holds another text by now, it stays.
         """
         b = self.brain
         async with self.save_lock:
@@ -444,9 +475,9 @@ class Service:
             for d in drop:
                 for r in d["rows"]:
                     away[(int(b.kind[r]), "performer_ids", d["perf"])].add(r)
-            now = {}
+            now, texts = {}, texts or {}
             for kind in (0, 1):
-                rows = sorted({r for (k, _, _), s in [*want.items(), *away.items()] if k == kind for r in s})
+                rows = sorted({r for (k, _, _), s in [*want.items(), *away.items()] if k == kind for r in s} | {r for r, x in texts.items() if x and b.kind[r] == kind})
                 cur = await self.stash.current(kind, [int(b.id[r]) for r in rows]) if rows else {}
                 lost = [r for r in rows if int(b.id[r]) not in cur]
                 if lost:
@@ -460,24 +491,26 @@ class Service:
                     ids = [int(b.id[r]) for r in sorted(rows) if r in now and (val in now[r][i]) == (mode == "REMOVE")]
                     if ids:
                         dst.append({"kind": kind, "field": field, "value": val, "ids": ids})
-            if add or rem:
-                await self.write(self.store.put, "half", {"add": add, "del": rem})
+            texts = {r: x for r, x in texts.items() if x is None or r in now and now[r][2].strip() in (x["was"].strip(), x["new"].strip())}
+            txt = [{"kind": int(b.kind[r]), "id": int(b.id[r]), "old": now[r][2], "new": x["new"]} for r, x in texts.items() if x and now[r][2].strip() != x["new"].strip()]
+            if add or rem or txt:
+                await self.write(self.store.put, "half", {"add": add, "del": rem, "text": txt})
                 try:
                     t0 = time.time()
-                    await self.stash.change(add, "ADD")
+                    await self.stash.change(add, "ADD", texts={(x["kind"], x["id"]): x["new"] for x in txt})
                     await self.stash.change(rem, "REMOVE")
-                    took = (time.time() - t0) / len({(a["kind"], i) for a in add + rem for i in a["ids"]})
+                    took = (time.time() - t0) / len({(a["kind"], i) for a in add + rem for i in a["ids"]} | {(x["kind"], x["id"]) for x in txt})
                     self.pace = 0.7 * self.pace + 0.3 * took if self.pace else took
                 except StashError:
                     await self._half()                                # half done is worse than not done
                     raise
-            return await self.write(self._remember, src, label, votes, not_all, add, rem, seen, act)
+            return await self.write(self._remember, src, label, votes, not_all, add, rem, seen, act, txt, texts)
 
-    def _remember(self, src, label, votes, not_all, add, rem, seen, act):
+    def _remember(self, src, label, votes, not_all, add, rem, seen, act, txt, texts):
         b, p, ts = self.brain, self.people, time.time()
         by = defaultdict(list)
         with self.store:
-            act = self.store.action(src, label, {"add": add, "del": rem}, act)
+            act = self.store.action(src, label, {"add": add, "del": rem, "text": txt}, act)
             self.store.x("DELETE FROM meta WHERE key='half'")
             self.store.db.executemany("INSERT OR REPLACE INTO seen (row, act) VALUES (?, ?)", [(r, act) for r in seen])
             for v in votes:
@@ -506,20 +539,30 @@ class Service:
                 self.store.db.executemany("DELETE FROM item_perfs WHERE row=? AND perf=?", [(r, a["value"]) for r in rows])
                 for r in rows:
                     p.has[r].discard(a["value"])
+            for r, x in texts.items():
+                if x is None:                                  # the user does not want this one: never written on its own
+                    self.store.x("UPDATE descs SET written=3 WHERE row=? AND written=0", (r,))
+                else:
+                    self._put_text(r, x["text"], "you" if x["mine"] else "vlm", 1 if x["text"].strip() == x["new"].strip() else 2)
         for (tid, yes), rows in by.items():
             b.answered(tid, rows, yes, learn=src != "rest")
         with b.lock:
             b.solo[list(seen)] = True
             b.version += 1
         self.last_save = time.time()
-        return {"action": act, "changed": sum(len(a["ids"]) for a in add), "removed": sum(len(a["ids"]) for a in rem)}
+        return {"action": act, "changed": sum(len(a["ids"]) for a in add), "removed": sum(len(a["ids"]) for a in rem), "texts": [r for r, x in texts.items() if x]}
 
-    async def _revert(self, add, rem, tell=None):
-        for lst, mode in ((add, "REMOVE"), (rem, "ADD")):
-            there = {}
-            for kind in {a["kind"] for a in lst}:                      # what was deleted meanwhile cannot be changed back
-                there[kind] = await self.stash.current(kind, sorted({i for a in lst if a["kind"] == kind for i in a["ids"]}))
-            await self.stash.change([dict(a, ids=[i for i in a["ids"] if i in there[a["kind"]]]) for a in lst], mode, tell)
+    async def _revert(self, add, rem, text=(), tell=None):
+        """Take changes back. What was deleted meanwhile stays gone, and a description the user has changed since then stays."""
+        need = defaultdict(set)
+        for a in [*add, *rem]:
+            need[a["kind"]].update(a["ids"])
+        for x in text:
+            need[x["kind"]].add(x["id"])
+        now = {k: await self.stash.current(k, sorted(ids)) for k, ids in need.items()}
+        back = {(x["kind"], x["id"]): x["old"] for x in text if x["id"] in now[x["kind"]] and now[x["kind"]][x["id"]][2].strip() == x["new"].strip()}
+        for lst, mode, texts in ((add, "REMOVE", back), (rem, "ADD", None)):
+            await self.stash.change([dict(a, ids=[i for i in a["ids"] if i in now[a["kind"]]]) for a in lst], mode, tell, texts)
 
     # ------------------------------------------------------------- long saves
     def start_job(self, what, total, work):
@@ -566,7 +609,7 @@ class Service:
             if not r:
                 raise ValueError("nothing to undo")
             ch = json.loads(r[3])
-            await self._revert(ch["add"], ch["del"], tell)
+            await self._revert(ch["add"], ch["del"], ch.get("text", ()), tell)
             await self.write(self._forget, r[0], ch)
             return {"action": r[0], "label": r[2]}
 
@@ -591,6 +634,8 @@ class Service:
                     r = b.rowof[(a["kind"], i)]
                     self.store.x("INSERT OR IGNORE INTO item_perfs VALUES (?, ?)", (r, a["value"]))
                     p.has[r].add(a["value"])
+            self.store.db.executemany("UPDATE descs SET written=0 WHERE row=? AND written=3", [(r,) for r in seen])
+            self.store.db.executemany("UPDATE descs SET written=3 WHERE row=?", [(b.rowof[(x["kind"], x["id"])],) for x in ch.get("text", ())])
         with b.lock:
             for r, k in nots:
                 b.not_all[frozenset(k.split())].discard(r)
@@ -609,10 +654,10 @@ class Service:
     def pp(self, perf):
         return None if perf is None else self.people.for_performer(perf, self.brain.n)
 
-    def page(self, q):
+    def page(self, q, only=None):
         b, perf = self.brain, q.get("perf")
         r = b.batch(q["tags"], perf, self.pp(perf), q.get("kind"), q.get("lo", 60), q.get("hi", 100), q.get("sort", "sure"),
-                    min(600, q.get("n", 80)), q.get("stacks", True), q.get("seed", 0))
+                    min(600, q.get("n", 80)), q.get("stacks", True), q.get("seed", 0), only)
         for x in r["items"]:
             x["who"] = self.people.faces(x["row"], 1)
             if x["kind"] == 1 and q["tags"]:
@@ -624,15 +669,15 @@ class Service:
                 x["pp"] = 100.0 if p[1][x["row"]] else round(float(p[0][x["row"]]) / 600, 1)
         return r
 
-    def next(self, q):
-        """The next item for single mode."""
-        b, only = self.brain, None
+    def next(self, q, only=None):
+        """The next item for single mode. only: what the chosen filters match."""
+        b = self.brain
         if q.get("perf"):
             P, sat, _ = self.pp(q["perf"])
-            only = (P >= FULL // 2) | sat
+            only = b.both((P >= FULL // 2) | sat, only)
         if q.get("tag"):
             t = b.tags[q["tag"]]
-            only = (t.P[:b.n] >= FULL * 0.3) & (only if only is not None else True)
+            only = b.both(t.P[:b.n] >= FULL * 0.3, only)
         order = q.get("order", "gain")
         o = b.queue(order, q.get("kind"), only, q.get("seed", 0), self.people.unknown_per_row(b.n) if order == "face" else None, self.quick.submit)
         skip = set(q.get("skip") or ())
@@ -648,10 +693,19 @@ class Service:
         who = self.people.faces(row, 9)
         for f in who["faces"]:
             f["seen"] = 0 if f["perf"] or (f["cand"] and f["cand"][0]["p"] >= 50) else f["seen"]
-        d = self.store.one("SELECT text, written FROM descs WHERE row=?", (row,))
+        d = self.store.one("SELECT text, written, model FROM descs WHERE row=?", (row,))
         path = self.store.one("SELECT path FROM items WHERE row=?", (row,))[0]
         return {"item": dict(b.item(row), row=row, more=more, has=[{"id": i, "name": n} for i, n in names], who=who, desc=d and d[0],
-                             written=bool(d and d[1]), file=os.path.basename(path or ""), **b.single(row)), "left": int(len(o))}
+                             written=d[1] if d else 0, mine=bool(d and d[2] == "you"), file=os.path.basename(path or ""), **b.single(row, q.get("most") or 0)), "left": int(len(o))}
+
+    async def details_of(self, row):
+        """What Stash's details field holds right now. None: unknown, so nothing is written there."""
+        kind, i = int(self.brain.kind[row]), int(self.brain.id[row])
+        try:
+            return (await self.stash.current(kind, [i])).get(i, (0, 0, None))[2]
+        except StashError as exc:
+            log.info("no details: %s", exc)
+            return None
 
     def find(self, text, n=120):
         """Free text: words in the descriptions first, then pictures that look like it."""
@@ -697,7 +751,7 @@ class Service:
         """How many items the next undo has to change."""
         r = self.store.one("SELECT changes FROM actions WHERE undone IS NULL AND (? IS NULL OR id=?) ORDER BY id DESC LIMIT 1", (act, act))
         ch = json.loads(r[0]) if r else {"add": [], "del": []}
-        return sum(len({(a["kind"], i) for a in ch[k] for i in a["ids"]}) for k in ("add", "del"))
+        return sum(len({(a["kind"], i) for a in ch[k] for i in a["ids"]} | {(x["kind"], x["id"]) for x in (ch.get("text", ()) if k == "add" else ())}) for k in ("add", "del"))
 
     def details_job(self, on):
         n = self.store.one("SELECT COUNT(*) FROM descs WHERE written=?", (int(not on),))[0]
@@ -756,6 +810,7 @@ class Service:
         u = self.store.one("SELECT id, label, ts FROM actions WHERE undone IS NULL ORDER BY id DESC LIMIT 1")
         out.update(ready=b.ready, busy=self.busy, sync=self.sync_state, scan=self.scan.status(), settings=self.settings, viewer=self.viewer.active(),
                    undo=u and {"id": u[0], "label": u[1], "ts": u[2]}, faces=self.people.F, describer=self.describer.available(),
+                   describer_fast=self.store.get("device") != "cpu",
                    private=sum(v["private"] for v in self.people.info.values()), job=self.job, slow_by=self.slow_by, pace=round(self.pace, 3))
         w = dict(self.store.q("SELECT written, COUNT(*) FROM descs GROUP BY written"))
         out.update(descs=sum(w.values()), descs_open=w.get(0, 0), descs_in=w.get(1, 0))

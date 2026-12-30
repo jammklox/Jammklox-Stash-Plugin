@@ -25,6 +25,19 @@ Notes from building the plugins in this repo against **Stash v0.32**. Where a no
 - **Stopping a raw-interface task in Stash kills its process without a signal** (no SIGTERM handler runs, verified in v0.32). Work a task delegated to a service must therefore be cancelled by the service: the task pings every 2 s, and the service stops the work when the pings stop for ~15 s (Beta Safe batches).
 - **Stash merges identical files into one item with several files** (same checksum). Code that goes by file path, e.g. folder-based imports, has to look at every entry of `visual_files` / `files`, not only the first.
 
+- **The yml is read once**, when Stash starts or on `mutation { reloadPlugins }` (an update through the package manager does that itself). JS and CSS files are read on every page load. So a new entry under `ui: javascript:` needs a reload, a change in a file that is already listed does not.
+- **All files under `ui: javascript:` arrive as one script**, joined in the order of the yml (verified). A second file can therefore define something the next one uses.
+
+## Finding things: filters and saved filters (verified v0.32)
+
+- **Saved filters are stored in the form of the page, not of the server.** `findSavedFilters { id mode name find_filter object_filter }` returns for example `{"tags": {"modifier": "INCLUDES", "value": {"items": [{"id": "5", "label": "Beach"}], "excluded": [], "depth": 0}}}`, booleans as `"true"`, and words from the page (`"1080p"`, `"Transgender Female"`). The server wants `{"tags": {"modifier": "INCLUDES", "value": ["5"], "depth": 0}}`, `true`, `FULL_HD`, `TRANSGENDER_FEMALE`.
+  - What each condition becomes is in `ui/v2.5/src/models/list-filter/criteria`. Tag Review's `filters.py` is a Python version of it.
+  - Read the types of the conditions by introspection (`__type(name: "ImageFilterType")`). Some look the same but are not, for example `IntCriterionInput` and `HierarchicalCountInput`.
+  - Old filters contain old forms: a rating as plain stars, `movies` instead of `groups`.
+  - The filters a page starts with are in `configuration { ui }` under `defaultFilters.<view>`.
+- **`per_page: -1` gets slow with the square of the result.** All ids of 177,000 pictures took 9.3 s in one go, but 1.7 s in pages of 10,000 sorted by `id`, three at a time.
+- **`performers_filter` inside an image filter finds nothing with some conditions**, for example `birth_year`, although the same condition works in `findPerformers`. Ask for the performers first, then for `performers: {modifier: INCLUDES, value: […ids]}`.
+
 ## Images, galleries and deleting (verified v0.32)
 
 - **Folder- and zip-based galleries can't be changed.** `imageUpdate(gallery_ids: …)` fails for the whole mutation with "cannot change contents of folder-based gallery". Only add images to galleries that have neither `folder` nor `files`.
@@ -61,6 +74,7 @@ Notes from building the plugins in this repo against **Stash v0.32**. Where a no
   - `fetch(…, {credentials: "include"})` sends Stash's `session` cookie along, because cookies don't care about the port. The service forwards it to `/graphql` to check the login, so it needs no login of its own.
   - The service has to answer with CORS headers for exactly this origin (`Access-Control-Allow-Credentials: true` doesn't work with `*`). Accept only the same host name, and only `application/json` in POSTs, so that other websites can't trigger anything.
   - Refuse public addresses (also in `X-Forwarded-For`) while Stash has no login. Stash does that itself, but to Stash every request of the service looks local.
+- **No iframes:** Stash's content security policy has `child-src 'none'`, so a page (or a test) cannot show another Stash page inside itself.
 - **There is no patchable `Lightbox` component.** Covering every image surface by patching is whack-a-mole. Beta Safe solves this with a proxy instead.
 - **Stash builds absolute media URLs from the request's `Host` header**, e.g. `paths.thumbnail = http://<host>/image/1/thumbnail?t=…`. A proxy must forward `Host` unchanged, and then all media URLs come back through the proxy (verified).
 - **A fresh Stash install shows a "Release Notes" modal** on the first page load. UI tests have to close it.
@@ -122,6 +136,7 @@ Notes from building the plugins in this repo against **Stash v0.32**. Where a no
   - Run headless Edge with `--remote-debugging-port` and drive it over CDP with `websocket-client` from a Python venv.
   - On Windows without Python or Node, a small PowerShell script with `System.Net.WebSockets.ClientWebSocket` works as the CDP driver (steps as JSON: go, js, shot). Windows PowerShell 5.1 reads such JSON files as ANSI, so keep them ASCII (`←` instead of `←`).
     - PowerShell variables are case-insensitive: a `$plan` variable must not be called `$steps` when the script has a `[string]$Steps` parameter, or the array is silently turned into a string.
+    - To see a page with plentiful data, replace `window.fetch` with `Page.addScriptToEvaluateOnNewDocument` and answer some calls with invented numbers.
     - Set the viewport with `Emulation.setDeviceMetricsOverride`. Headless Edge otherwise renders a narrow mobile layout.
     - Windows reaches a WSL Stash at `localhost` (verified) or through the WSL IP (`hostname -I`), but not always at `127.0.0.1`.
   - Playwright's Chromium in WSL needs `libatomic1` (sudo). Windows Edge over CDP avoids that.

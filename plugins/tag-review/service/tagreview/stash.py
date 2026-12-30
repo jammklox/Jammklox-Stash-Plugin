@@ -1,5 +1,6 @@
 """Access to Stash: GraphQL, login checks, reading the library, writing tags."""
 
+import asyncio
 import json
 import ssl
 import time
@@ -115,10 +116,25 @@ class Stash:
                 "views": (x.get("play_count") or 0) + (x.get("o_counter") or 0),
                 "tags": [int(t["id"]) for t in x.get("tags") or []], "perfs": [int(p["id"]) for p in x.get("performers") or []]}
 
-    async def ids(self, kind, criteria=None):
+    async def ids(self, kind, criteria=None, text=None, size=10000):
+        """Ids of everything that matches. In pages, three at a time: Stash's own effort grows with the square of what is
+        asked at once (177,000 pictures: 9 s in one go, 1.7 s like this)."""
         fn, arg, ftype, field = KIND[kind][:4]
-        d = await self.gql("query($c: %s) { %s(filter: {per_page: -1}, %s: $c) { %s { id } } }" % (ftype, fn, arg, field), {"c": criteria or {}})
-        return {int(x["id"]) for x in d[fn][field]}
+        gate = asyncio.Semaphore(3)
+
+        async def page(n, extra=""):
+            async with gate:
+                f = {"per_page": -1} if n == 0 else {"page": n, "per_page": size, "sort": "id", "direction": "ASC"}
+                d = await self.gql("query($c: %s, $f: FindFilterType) { %s(filter: $f, %s: $c) { %s %s { id } } }" % (ftype, fn, arg, extra, field),
+                                   {"c": criteria or {}, "f": dict(f, q=text) if text else f})
+                return d[fn].get("count"), {int(x["id"]) for x in d[fn][field]}
+        for _ in range(2):
+            count, out = await page(1, "count")
+            for _, more in await asyncio.gather(*(page(n) for n in range(2, (count - 1) // size + 2))):
+                out |= more
+            if len(out) == count:
+                return out
+        return (await page(0))[1]                       # something is added or deleted all the time: then all at once
 
     async def count(self, kind):
         fn = KIND[kind][0]
@@ -161,18 +177,20 @@ class Stash:
         return out
 
     # ---------------------------------------------------------------- writing
-    async def change(self, changes, mode, tell=None):
-        """changes: [{kind, field: tag_ids or performer_ids, value, ids}]; mode: ADD or REMOVE. Everything for one item goes
-        into one change, because some plugins start a program every time an item changes."""
-        per, groups = defaultdict(set), defaultdict(list)
+    async def change(self, changes, mode, tell=None, texts=None):
+        """changes: [{kind, field: tag_ids or performer_ids, value, ids}]; mode: ADD or REMOVE; texts: {(kind, id): new details}.
+        Everything for one item goes into one change, because some plugins start a program every time an item changes."""
+        per, groups, texts = defaultdict(set), defaultdict(list), texts or {}
         for c in changes:
             for i in c["ids"]:
                 per[(c["kind"], i)].add((c["field"], c["value"]))
-        for (kind, i), what in per.items():
-            groups[(kind, frozenset(what))].append(i)
-        for (kind, what), ids in groups.items():
+        for key in per.keys() | texts.keys():
+            groups[(key[0], frozenset(per.get(key, ())), texts.get(key))].append(key[1])
+        for (kind, what, text), ids in groups.items():
             m, inp = KIND[kind][5:7]
             new = {f: {"ids": [str(v) for g, v in sorted(what) if g == f], "mode": mode} for f in {g for g, _ in what}}
+            if text is not None:
+                new["details"] = text
             for a in range(0, len(ids), PART):
                 part = ids[a:a + PART]
                 await self.gql("mutation($i: %s!) { %s(input: $i) { id } }" % (inp, m), {"i": dict(new, ids=[str(x) for x in part])})

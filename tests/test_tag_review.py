@@ -1,4 +1,5 @@
-"""Tests for Tag Review: what is never suggested, AND / "not all of these", learning, scan rules, who may use the port. No Stash, no models needed.
+"""Tests for Tag Review: what is never suggested, AND / "not all of these", learning, saved filters, descriptions, statistics, scan rules,
+who may use the port. No Stash, no models needed.
 
 Needs numpy, Pillow, aiohttp, onnxruntime and tokenizers. Run from the repo root:
     python -m pytest tests/test_tag_review.py -q      or      python tests/test_tag_review.py
@@ -6,6 +7,7 @@ Needs numpy, Pillow, aiohttp, onnxruntime and tokenizers. Run from the repo root
 
 import asyncio
 import datetime
+import json
 import os
 import sys
 import tempfile
@@ -18,7 +20,7 @@ import numpy as np
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "plugins", "tag-review", "service"))
 
 from tagreview import brain as B  # noqa: E402
-from tagreview import feats, learn, people, recipes, scan  # noqa: E402
+from tagreview import describe, feats, filters, learn, people, recipes, scan  # noqa: E402
 from tagreview.service import Service  # noqa: E402
 from tagreview.stash import StashError  # noqa: E402
 from tagreview.store import Store  # noqa: E402
@@ -227,6 +229,9 @@ class FakeStash:
     async def ids(self, kind):
         return set(self.items) if kind == 0 else set()
 
+    async def gql(self, query, values=None):                               # only the statistics ask like this: how many have a description?
+        return {"findImages": {"count": sum(bool(x.get("text")) for x in self.items.values())}, "findScenes": {"count": 0}}
+
     async def count(self, kind):
         return len(self.items) if kind == 0 else 0
 
@@ -240,7 +245,10 @@ class FakeStash:
     async def slow_plugins(self):
         return []
 
-    async def change(self, changes, mode, tell=None):
+    async def change(self, changes, mode, tell=None, texts=None):
+        for (_, i), t in (texts or {}).items():
+            self._ok()
+            self.items[i]["text"] = t
         for c in changes:
             for i in c["ids"]:                                             # one by one, so that it can break anywhere
                 self._ok()
@@ -299,7 +307,7 @@ def test_saving_undo_and_sync():
 
         S.fail, change = None, S.change                                     # Stash dies in the middle and stays away
 
-        async def dies(changes, mode, tell=None):
+        async def dies(changes, mode, tell=None, texts=None):
             await change([dict(c, ids=c["ids"][:2]) for c in changes], mode)
             S.dead = True
             raise StashError("gone")
@@ -340,6 +348,225 @@ def test_saving_undo_and_sync():
 
     with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
         asyncio.run(go(d))
+
+
+def test_descriptions_one_by_one():
+    async def go(d):
+        def text(new, was="", ours=None):
+            return {"text": ours or new, "new": new, "was": was, "mine": False}
+        _models(d, np.random.default_rng(0))
+        S = FakeStash(6)
+        s = _service(d, S)
+        await s.sync()
+        row = {i: s.brain.rowof[(0, i)] for i in S.items}
+        S.items[2]["text"] = "by the user"
+
+        r = await s.decide("solo", _votes([row[1], row[2]], 1), seen=[row[1], row[2]], texts={row[1]: text("One cat."), row[2]: text("One cat.")})
+        assert r["texts"] == [row[1]] and S.items[1]["text"] == "One cat." and S.items[2]["text"] == "by the user", "never over a text that the page has not shown"
+        assert S.having(1) == {1, 2}, "the tags are saved all the same"
+        await s.undo()
+        assert S.items[1]["text"] == "" and S.items[2]["text"] == "by the user" and not S.having(1)
+
+        both = "by the user\n\nOne cat."
+        await s.decide("solo", (), texts={row[2]: text(both, "by the user", "One cat.")})
+        assert S.items[2]["text"] == both and s.store.one("SELECT text, written FROM descs WHERE row=?", (row[2],)) == ("One cat.", 2)
+        S.items[2]["text"] = "changed later"
+        await s.undo()
+        assert S.items[2]["text"] == "changed later", "undo leaves what somebody has changed since then"
+
+        S.fail = 1                                                         # Stash breaks after the text and the first tag
+        try:
+            await s.decide("solo", _votes([row[3], row[4]], 1), texts={row[3]: text("Two cats.")})
+            raise AssertionError("no error")
+        except StashError:
+            pass
+        assert not S.having(1) and not S.items[3].get("text") and s.store.get("half") is None, "text and tags belong together"
+
+        s.store.x("INSERT INTO descs (row, text) VALUES (?, 'not this one')", (row[5],))
+        await s.decide("solo", (), seen=[row[5]], texts={row[5]: None})
+        s.details_job(True)
+        await s.job_task
+        assert not S.items[5].get("text"), "a text the user does not want is not written later either"
+        s.store.db.close()
+
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
+        asyncio.run(go(d))
+
+
+def test_performers_to_choose_from():
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
+        st = Store(d + "/t.db")
+        p = people.People(st, None)
+        p.info = {i: {"name": n, "aliases": a, "used": u, "private": n == "Eve", "ref": ""} for i, (n, a, u) in enumerate([("Ann", [], 5), ("Bea", ["Hanna"], 9), ("Joanna", [], 1), ("Eve", [], 50)], 1)}
+        p._open = time.time(), {1: 3, 3: 40, 4: 70}
+        assert [x["name"] for x in p.search("", 10)] == ["Eve", "Bea", "Ann", "Joanna"], "the most used first"
+        assert [(x["name"], x["open"]) for x in p.search("", 10, waiting=True)] == [("Joanna", 40), ("Ann", 3), ("Bea", 0)], "most to do first, private ones never"
+        assert [x["name"] for x in p.search("ann", 10)] == ["Ann", "Bea", "Joanna"], "the beginning of a name first, aliases count too"
+        assert [x["name"] for x in p.search("", 2, 1)] == ["Bea", "Ann"], "the next part of the list"
+        st.db.close()
+
+
+def test_statistics():
+    async def go(d):
+        b, st, truth = _library(d)
+        st.db.close()
+        S = FakeStash(N)
+        S.items[9]["text"] = "a text"
+        s = _service(d, S)
+        b = s.brain
+        sure = _rows(b, [1], lo=75)
+        look = sure[:60] + _rows(b, [1], lo=0, hi=30)[:20]
+        await s.decide("batch", [{"rows": [r], "tag": 1, "yes": bool(truth[r, 0])} for r in look])
+        x = await s.stats.get()
+        t = next(t for t in x["tags"] if t["id"] == 1)
+        good = int(truth[look, 0].sum())
+        assert (t["yes"], t["no"]) == (good, 80 - good) and t["open"] == t["found"] - 60 and t["found"] == len(sure), t
+        assert x["right"]["tags"] == [int(truth[look[:60], 0].sum()), 60] and x["run"] <= 60
+        assert x["decided"] == {"items": 80, "stacks": 80, "week": 80} and sum(n for _, n in x["days"][-2:]) == 80 and len(x["days"]) == 30
+        assert x["added"] == {"tags": good, "names": 0, "texts": 0}
+        lib, there = x["library"][0], int((~b.skip[:N]).sum())
+        assert (lib["total"], lib["scanned"], lib["texts"]) == (there, there, 1) and good <= lib["tagged"] < lib["tagged_then"], lib
+        assert sum(n for _, _, n in x["trust"]["tags"]) == 80 and x["people"] == [] == x["unknown"]
+        again = await s.stats.get()
+        assert again is x, "not counted twice within a minute"
+        await s.undo()
+        x = s.stats._all()
+        assert x["decided"]["items"] == 0 and x["added"]["tags"] == 0 and not any(n for _, n in x["days"]), "taken back, so it never happened"
+        s.store.db.close()
+
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
+        asyncio.run(go(d))
+
+
+# ------------------------------------------------------------------ Stash's saved filters
+IMAGE = {"organized": "Boolean", "tags": "HierarchicalMultiCriterionInput", "performers": "MultiCriterionInput", "galleries": "MultiCriterionInput", "rating100": "IntCriterionInput",
+         "is_missing": "String", "created_at": "TimestampCriterionInput", "resolution": "ResolutionCriterionInput"}
+
+
+def test_saved_filters_become_what_stash_wants():
+    none, empty = {"modifier": "IS_NULL", "value": {"items": [], "excluded": []}}, {"modifier": "IS_NULL", "value": []}
+    for saved, want in (
+            ({"organized": {"modifier": "EQUALS", "value": "false"}, "performers": none, "galleries": none, "tags": none}, {"organized": False, "performers": empty, "galleries": empty, "tags": dict(empty, depth=0)}),
+            ({"tags": {"modifier": "INCLUDES_ALL", "value": {"items": [{"id": "5", "label": "Beach"}], "excluded": [{"id": "7", "label": "Snow"}], "depth": -1}}},
+             {"tags": {"modifier": "INCLUDES_ALL", "value": ["5"], "excludes": ["7"], "depth": -1}}),
+            ({"is_missing": {"modifier": "EQUALS", "value": "tags"}}, {"is_missing": "tags"}),
+            ({"rating100": {"modifier": "GREATER_THAN", "value": {"value": 60}}}, {"rating100": {"modifier": "GREATER_THAN", "value": 60}}),
+            ({"rating100": {"modifier": "EQUALS", "value": 4}}, {"rating100": {"modifier": "EQUALS", "value": 80}}),                       # saved long ago, in stars
+            ({"created_at": {"modifier": "BETWEEN", "value": {"value": "2026-01-01 10:30", "value2": "2026-02-01"}}}, {"created_at": {"modifier": "BETWEEN", "value": "2026-01-01T10:30", "value2": "2026-02-01"}}),
+            ({"resolution": {"modifier": "GREATER_THAN", "value": "1080p"}}, {"resolution": {"modifier": "GREATER_THAN", "value": "FULL_HD"}})):
+        assert filters.convert({"ImageFilterType": IMAGE}, "ImageFilterType", saved) == (want, []), saved
+    assert filters.convert({"ImageFilterType": IMAGE}, "ImageFilterType", {"aura": {"value": "1"}, "is_missing": {"value": "tags"}}) == ({"is_missing": "tags"}, ["aura"]), "named, not hidden"
+
+
+def test_filters_choose_pictures_and_scenes():
+    class Answers:
+        saved = [{"id": "1", "mode": "IMAGES", "name": "good", "find_filter": None, "object_filter": {"rating100": {"modifier": "GREATER_THAN", "value": {"value": 60}}}},
+                 {"id": "2", "mode": "SCENES", "name": "loose", "find_filter": {"q": "x"}, "object_filter": {"organized": {"value": "false"}}},
+                 {"id": "3", "mode": "SOMETHING_NEW", "name": "not for us", "find_filter": None, "object_filter": {}}]
+        match = {(0, "is_missing"): {1, 2, 99}, (1, "is_missing"): {4}, (0, "rating100"): {2, 3}, (1, "organized"): {1, 4}}
+
+        async def gql(self, query, values=None):
+            if "findSavedFilters" in query:
+                return {"findSavedFilters": self.saved}
+            return dict({"configuration": {"ui": {}}}, **{n: {"inputFields": [{"name": f, "type": {"name": t}} for f, t in IMAGE.items()]} for n in ("ImageFilterType", "SceneFilterType")})
+
+        async def ids(self, kind, criteria, text=None):
+            assert text == ("x" if criteria == {"organized": False} else None)
+            return self.match[(kind, next(iter(criteria)))]
+
+    async def go():
+        S = Answers()
+        z = np.zeros(8, bool)                                              # rows 0 to 3 are pictures 1 to 4, rows 4 to 7 scenes 1 to 4
+        b = types.SimpleNamespace(lock=threading.RLock(), n=8, kind=np.arange(8) // 4, id=np.arange(8) % 4 + 1, gone=z, skip=z.copy(), fc=np.array([1, 0, 1, 1, 1, 1, 1, 1]))
+        f = filters.Filters(S, b)
+
+        async def rows(*keys, age=None):
+            return np.flatnonzero(await f.pick(list(keys), age)).tolist()
+        assert await f.pick([]) is None and [x["key"] for x in await f.table()] == ["1", "2"]
+        assert await rows("-tags") == [0, 1, 7]
+        assert await rows("1") == [1, 2], "a filter for pictures leaves out the scenes"
+        assert await rows("1", "2") == [1, 2, 4, 7], "one for each"
+        assert await rows("-tags", "1") == [1] and await rows("-tags", "1", "2") == [1, 7], "all of them must match"
+        i = f.info(["-tags"])
+        assert (i["match"], i["scanned"]) == (3, 2)
+
+        S.match[(0, "is_missing")] = {2}                                   # picture 1 has got a tag meanwhile
+        assert await rows("-tags") == [0, 1, 7], "it stays until the filter is asked again"
+        assert await rows("-tags", age=0) == [1, 7]
+        S.saved = S.saved[1:]
+        try:
+            await rows("1", age=0)
+            raise AssertionError("no error")
+        except filters.Gone as exc:
+            assert exc.key == "1"
+    asyncio.run(go())
+
+
+# ------------------------------------------------------------------ the describing model, used by the page and by a scan
+LLAMA = """#!%s
+import http.server, json, sys
+open(sys.argv[0] + ".starts", "a").write("x")
+class H(http.server.BaseHTTPRequestHandler):
+    def answer(self, d):
+        self.send_response(200); self.send_header("Content-Type", "application/json"); self.end_headers(); self.wfile.write(json.dumps(d).encode())
+    def do_GET(self): self.answer({})
+    def do_POST(self):
+        q = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+        self.answer({"choices": [{"message": {"content": "<think>hm</think>Description: %%s tokens. One cat. It sle" %% q["max_tokens"]}}]})
+    def log_message(self, *a): pass
+http.server.ThreadingHTTPServer(("127.0.0.1", int(sys.argv[sys.argv.index("--port") + 1])), H).serve_forever()
+"""
+
+
+def test_describing_model_is_shared():
+    if not hasattr(os, "nice"):
+        return                                                             # the service runs on Linux
+    import io
+    import socket
+
+    import aiohttp
+    from PIL import Image
+
+    async def go(d):
+        for name in ("describe.gguf", "describe-mm.gguf"):
+            open(d + "/" + name, "w").close()
+        x = describe.Describer(types.SimpleNamespace(llama=d, model_dir=d, data_dir=d), None)
+        assert not x.available() and not x.running()
+        with open(x.exe, "w") as fh:
+            fh.write(LLAMA % sys.executable)
+        os.chmod(x.exe, 0o755)
+        jpeg = io.BytesIO()
+        Image.new("RGB", (640, 480)).save(jpeg, "JPEG")
+        async with aiohttp.ClientSession() as x.http:
+            assert x.available()
+            await asyncio.gather(x.start(), x.start())                     # both at the same moment
+            await x.start()
+            assert os.path.getsize(x.exe + ".starts") == 1, "started once"
+            assert await x.ask(jpeg.getvalue(), "cat", size="short") == "%d tokens. One cat." % describe.SIZES["short"][1], "without thoughts, introduction and half sentences"
+            assert describe.clean("1. A cat on 2 chairs. 2. It has 4 legs.\n3) Size: 10. 4. Red") == "A cat on 2 chairs. It has 4 legs. Size: 10.", "a list becomes a text"
+            for said, left in (("A cat with the number 7. It sleeps.", None), ("One cat. No nudity is present.", "One cat."), ("A cat; there is no sexual act, and no nudity.", "A cat."),
+                               ("No nudity is visible; both cats are asleep.", "Both cats are asleep."), ("Two cats. There are no people in the picture. Nudity is not present.", "Two cats."),
+                               ("She wears no clothes. No clothing is visible.", None), ("No people are visible except a woman.", None), ("There are no people.", None),
+                               ("One cat in a studio, with no sexual act depicted. It sleeps.", "One cat in a studio. It sleeps."), ("One cat with no sexual act, in a red hat.", None)):
+                assert describe.clean(said) == (left or said), said
+            x.until = time.time() + 60
+            assert not x.idle(), "the page has just used it"
+            x.until, x.scan = 0, True
+            assert not x.idle(), "a scan needs it"
+            x.scan = False
+            assert x.idle()
+            await x.stop()
+            assert not x.running() and not x.idle()
+
+    port = describe.PORT
+    with socket.socket() as free, tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
+        free.bind(("127.0.0.1", 0))
+        describe.PORT = free.getsockname()[1]
+        free.close()
+        try:
+            asyncio.run(go(d))
+        finally:
+            describe.PORT = port
 
 
 def test_long_saves():
@@ -420,6 +647,8 @@ class FakeStore(dict):
 
 
 class FakeBrain:
+    both = staticmethod(B.Brain.both)
+
     def __init__(self, n):
         self.lock, self.n = threading.RLock(), n
         self.gone, self.skip, self.tagged = np.zeros(n, bool), np.zeros(n, bool), np.zeros(n, bool)
@@ -428,11 +657,27 @@ class FakeBrain:
         self.created, self.views, self.id = np.arange(n, dtype=float), np.arange(n) % 7, np.arange(n)
 
 
+class FakeFilters:
+    """One filter, "even": every second item. asked: how often Stash was asked."""
+
+    def __init__(self, n):
+        self.n, self.asked, self.sets = n, 0, {"even": {"name": "Even ones"}}
+
+    async def pick(self, keys, age=None):
+        if not keys:
+            return None
+        if keys != ["even"]:
+            raise filters.Gone(keys[0])
+        self.asked += 1
+        return np.arange(self.n) % 2 == 0
+
+
 class FakeService:
     def __init__(self, n):
+        self.filters = FakeFilters(n)
         self.brain, self.store, self.viewer = FakeBrain(n), FakeStore(), scan.Viewer(5)
         self.settings, self.cfg = {"faces": False}, types.SimpleNamespace(data_dir=tempfile.gettempdir())
-        self.describer = types.SimpleNamespace(available=lambda: False)
+        self.describer = types.SimpleNamespace(available=lambda: False, running=lambda: False)
         self.people = types.SimpleNamespace(rebuild=lambda: None)
         self.order, self.bad = [], []
 
@@ -523,6 +768,15 @@ def test_amount_and_order():
         assert all(s.brain.kind[r] == 1 for r in s.order[20:]) and len(s.order) > 20
         await _run(60, {}, s)
         assert sorted(s.order) == [r for r in range(60) if r != 3], "everything once, the left-out one never"
+    _with_fakes(go)
+
+
+def test_only_what_matches_a_filter():
+    async def go():
+        s, c = await _run(60, {"filter": ["even"], "limit": 0})
+        assert sorted(s.order) == list(range(0, 60, 2)) and s.filters.asked == 1 and c.status()["only"] == ["Even ones"]
+        s, c = await _run(60, {"filter": ["deleted"]})
+        assert c.s["state"] == "error" and "no longer exists" in c.s["why"] and not s.order, "a filter that is gone does not mean everything"
     _with_fakes(go)
 
 

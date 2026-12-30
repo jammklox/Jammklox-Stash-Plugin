@@ -13,6 +13,7 @@ import json
 import logging
 import os
 import threading
+import time
 from collections import defaultdict
 from concurrent.futures import ThreadPoolExecutor
 
@@ -63,6 +64,7 @@ class People:
     def __init__(self, store, brain, path=None):
         self.store, self.brain, self.path, self.lock = store, brain, path, threading.RLock()
         self.info = {}                                     # performer id -> {name, aliases, gender, private, used}
+        self._open = (0.0, {})
         self._empty()
 
     def _empty(self):
@@ -356,13 +358,36 @@ class People:
                    if int(ps[i]) in self.info and int(ps[i]) not in self.has.get(row, ()) and row not in self.deny.get(int(ps[i]), ())]
             return lst[skip:skip + n]
 
-    def search(self, text, n=12):
-        """Names and aliases containing the text; best known first."""
-        t = text.strip().lower()
+    def guesses(self, least=0.5):
+        """Whom the AI recognizes where: (row, performer, probability, similarity, what is known), once per item and performer.
+        Known: 0 still open, 1 the user said no, 2 already in Stash."""
         with self.lock:
-            hit = [(not v["name"].lower().startswith(t), -v["used"], v["name"], i) for i, v in self.info.items()
-                   if t in v["name"].lower() or any(t in a.lower() for a in v["aliases"])]
-        return [{"id": i, "name": nm, "used": -u} for _, u, nm, i in sorted(hit)[:n]]
+            p = self.prob(self.sim)[:, 0] if self.F else np.zeros(0)
+            i = np.flatnonzero(p >= least)
+            row, perf, p, sim = self.row[i], self.top[i, 0], p[i], self.sim[i, 0]
+            known = np.array([2 if q in self.has.get(r, ()) else 1 if r in self.deny.get(q, ()) else 0 for r, q in zip(row.tolist(), perf.tolist())], np.uint8)
+        b = self.brain
+        with b.lock:
+            ok = ~b.gone[row] & ~b.skip[row]
+        o = np.flatnonzero(ok)
+        o = o[np.argsort(-p[o], kind="stable")]                       # the surest face counts
+        o = o[np.unique(row[o] * (1 << 32) + perf[o], return_index=True)[1]]
+        return row[o], perf[o], p[o], sim[o], known[o]
+
+    def open(self):
+        """How many items wait for each performer: {id: number}. Kept for half a minute."""
+        if time.time() - self._open[0] > 30:
+            _, perf, _, _, known = self.guesses()
+            self._open = time.time(), dict(zip(*(x.tolist() for x in np.unique(perf[known == 0], return_counts=True))))
+        return self._open[1]
+
+    def search(self, text, n=12, skip=0, waiting=False):
+        """Names and aliases containing the text, best known first; waiting: first those with the most open suggestions."""
+        t, op = text.strip().lower(), self.open() if waiting else {}
+        with self.lock:
+            hit = [(bool(t) and not v["name"].lower().startswith(t), -op.get(i, 0), -v["used"], v["name"], i) for i, v in self.info.items()
+                   if (t in v["name"].lower() or any(t in a.lower() for a in v["aliases"])) and not (waiting and v["private"])]
+        return [{"id": i, "name": nm, "used": -u, "open": -o} for _, o, u, nm, i in sorted(hit)[skip:skip + n]]
 
     def answer(self, row, perf, yes, face=None):
         """Remember a decision (the database entry is made by the caller). Returns the similarity it was based on."""

@@ -311,7 +311,7 @@ Read-only status page `/stack-hub` for the services around Stash. Stdlib only.
 ```
 browser (route /tag-review) ──POST /api/<name>──► service :9996 (aiohttp, systemd) ──GraphQL──► Stash
                                                    ├─ worker process: SigLIP 2, JoyTag, faces (processor or Vulkan card)
-                                                   └─ llama-server on 127.0.0.1:9995 (only while descriptions are written)
+                                                   └─ llama-server on 127.0.0.1:9995 (only while descriptions are written: by a scan, or for the page and 3 minutes after)
 ```
 
 | File (`service/tagreview/`) | Role |
@@ -324,8 +324,12 @@ browser (route /tag-review) ──POST /api/<name>──► service :9996 (aioht
 | `people.py` | faces: reference = profile picture and confirmed faces; candidates; groups of unknown faces. Compares again only what changed, `people.npz` keeps the result for the next start |
 | `scan.py` | amount, order, time window, "nobody is viewing", crash recovery, resume. Engines: `LookEngine` (worker) and `TextEngine` (descriptions) |
 | `worker.py` | child process. JSON lines in, `<II` lengths + JSON + float16 arrays out. Checks at the start that the card gives the same results as the processor |
-| `describe.py` | prompt with JoyTag's sure labels as notes, starts and stops llama-server |
+| `describe.py` | prompt with JoyTag's sure labels and the ticked tags as notes, starts and stops llama-server. Page and scan share one process. `present()` removes sentences about what is *not* there ("No nudity is present"): the model writes them however it is asked, and they would spoil the search |
+| `filters.py` | Stash's saved filters: turns the form in which the pages save them into what the server wants, asks Stash for the ids, keeps them as masks over the rows |
+| `stats.py` | all numbers of the Statistics tab in one pass, kept for a minute |
 | `store.py` | SQLite (`answers`, `not_all`, `actions` for undo, `faces`, `descs` …), `feats.py`: `prints.f16`, 1536 half floats per picture or frame |
+
+The page is `ui/tag-review.js`, its Statistics tab `ui/stats.js`. Stash sends both as one script, in the order of the yml, so `stats.js` only defines a function that `tag-review.js` calls with its helpers.
 
 ### Rules that must stay
 
@@ -335,6 +339,8 @@ browser (route /tag-review) ──POST /api/<name>──► service :9996 (aioht
 - **Long saves are jobs** (`start_job()`): "accept the rest", big undos and all descriptions run in parts in the background, `state.job` tells the page how far they are. Every part is complete in itself, so stopping or a crash leaves nothing half done.
 - **In single mode only listed tags count as "no".** With hundreds of tags switched on nobody checks them all.
 - **A save is all or nothing.** What `decide()` is about to write is noted first (`half` in table `meta`). If Stash fails in the middle or the power goes out, the part that arrived is taken back, at the latest at the next sync.
+- **A description is part of its save.** `decide(texts=…)` sends it in the same change as the tags, and one `undo()` takes back all of it. The page says which text it has seen (`was`); if Stash holds another one by now, the tags are saved and the text is not. Undo leaves a text alone that somebody has changed since then.
+- **What a filter matches is asked once** and stays until the user asks again (`Filters.sets`). Otherwise a picture would drop out of "without tags" after its first tag, before the second one was checked. A scan asks again at the start of each phase. A filter that was deleted in Stash is an error, never "everything".
 - **"Not ticked" with several tags goes to `not_all`**, never to `answers`. Other suggestions of a picture are never confirmed on the way. "Accept the rest" (`src='rest'`) never trains.
 - **Items with a "leave out" tag** get no fingerprint, face or description, and performers on them are `private`: no reference, never a candidate.
 - **JoyTag is split** (`models.split_joytag`): the scan stores its last layer (768 numbers), the 5,813 labels are one matrix product away. A new tag needs no new scan.
@@ -349,9 +355,22 @@ People answer the surest pictures first, so the answers are nearly all "yes", an
 
 Checked with 130 simulated tags on real fingerprints: the margin promises 90 %. Before, the truth was inside it in 42 to 79 % of the cases, now in 82 to 98 % (91 % on average, depending on what was answered and which range is shown).
 
+### Saved filters
+
+`convert()` mirrors the criterion classes of Stash's page (`ui/v2.5/src/models/list-filter/criteria`). It reads the type of every condition by introspection, so conditions of a newer Stash work as long as their type is known. It was compared with Stash 0.32.0 itself: 55 very different filters of all kinds of pages were opened in a browser, and the request of Stash's page and the pictures it showed were compared with ours.
+
+Filters for performers, galleries, studios, tags, groups and markers are asked in two steps: first the performers, then the pictures that have them. Stash could do it in one (`performers_filter`), but 0.32 then finds nothing with some conditions, for example a birth year.
+
+### Statistics
+
+- "Right" is `quality()`, the same number as in Batch. "Finds yours" looks only at tags somebody had set without seeing the AI's opinion (`has` without an answer), and at faces that do not serve as references themselves.
+- "Before" and "now" compare the same answers: judged by the first guess (`alone`), and by models that had not seen the answer in question (`seen`, from the cross-validation).
+- Speed is the time between two saves in Batch, breaks of more than 3 minutes left out.
+- The three chart colors (tags, performers, descriptions) were checked for color blindness and contrast on the card's background. Every chart has a table view, and every mark a tooltip that also opens with the keyboard.
+
 ### Speed: nobody waits
 
-Measured with 260,000 items and 250,000 faces: a page takes 10 to 40 ms, also while the AI is learning. That only works because of three rules:
+Measured with 260,000 items and 250,000 faces: a page takes 10 to 40 ms, also while the AI is learning. The statistics take 0.3 s for 120 tags, a filter 2 ms once Stash has answered (Stash itself: 1.7 s for 177,000 ids). That only works because of three rules:
 
 - **Three executors** in `service.py`: `fast()` for pages, `slow()` for learning and scan results (one thread), `write()` for decisions (one thread). Never send a decision through `slow()`, it would wait until the learning is done.
 - **Calculate outside the lock**, take it only to swap in the result. A loop that takes the lock again and again starves the pages just as badly (measured: 24 s).
@@ -366,4 +385,5 @@ If the worker dies, everything that was in work is tried again one by one. An it
 - `journalctl -u tag-review -f`; `curl -H "ApiKey: …" localhost:9996/api/state`.
 - Data in `/var/lib/tag-review`. Deleting `prints.f16` and `tag-review.db` starts from zero (the answers are gone too).
 - `TAG_REVIEW_BIND=127.0.0.1 TAG_REVIEW_DATA=… sh service/run.sh` runs it without systemd.
-- Tests: `tests/test_tag_review.py` (rules, learning, names, login check, broken saves, undo, sync, scan, long saves, all with a simulated Stash and scanner; needs numpy, aiohttp and onnxruntime, takes 12 s).
+- `TAG_REVIEW_LLAMA=…` points to another folder with a `llama-server`, for example one that always gives the same answer.
+- Tests: `tests/test_tag_review.py` (rules, learning, names, login check, broken saves, undo, descriptions, saved filters, statistics, sync, scan, long saves, all with a simulated Stash and scanner; needs numpy, aiohttp and onnxruntime, takes 12 s).

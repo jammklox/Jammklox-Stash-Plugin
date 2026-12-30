@@ -11,7 +11,7 @@ Stash → **Settings → Plugins → Available Plugins → Add Source**, URL `ht
 | [Image Duplicate Checker](plugins/image-duplicate-checker/README.md) | finds duplicate and near-duplicate images by phash, merges their metadata into the best copy and deletes the rest – like Stash's scene duplicate checker, fast enough for hundreds of thousands of images |
 | [Stack Hub](plugins/stack-hub/README.md) | one page for the services around Stash (qBittorrent, Whisparr, Prowlarr, VPN, disks, backups), plus a "Tools" menu for plugin links |
 | [Stash AI (local)](plugins/stashai-local/README.md) | suggests tags and markers from a scene's sprites, with a model server in your own network (fork of the community plugin) |
-| [Tag Review](plugins/tag-review/README.md) | suggests tags and performers for pictures and scenes, you confirm them in a grid or one by one; learns from your answers and shows how reliable each tag is (needs a one-time `sudo bash setup.sh` for its service) |
+| [Tag Review](plugins/tag-review/README.md) | suggests tags, performers and descriptions for pictures and scenes, you confirm them in a grid or one by one, also limited by your saved filters; learns from your answers and shows in statistics how reliable it is (needs a one-time `sudo bash setup.sh` for its service) |
 
 ## Erome & NudoStar Importer
 

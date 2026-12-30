@@ -16,10 +16,12 @@ import numpy as np
 
 from .config import SERVICE_DIR
 from .feats import DIM
+from .filters import Gone
+from .stash import StashError
 
 log = logging.getLogger("tag-review")
 DEFAULTS = {"what": "both", "order": "new", "limit": 0, "from": "", "until": "", "daily": False, "idle": True, "look": True, "describe": False,
-            "device": "auto", "cores": 3, "folder": ""}
+            "device": "auto", "cores": 3, "folder": "", "filter": []}
 ORDERS = ("new", "old", "random", "views", "untagged")
 
 
@@ -49,6 +51,7 @@ def check(o):
     if not (out["look"] or out["describe"]):
         raise ValueError("choose what the scan should do")
     out["limit"], out["cores"] = max(0, out["limit"]), min(max(1, out["cores"]), os.cpu_count() or 4)
+    out["filter"] = [str(k) for k in out["filter"]]
     return out
 
 
@@ -81,6 +84,8 @@ class LookEngine:
         if self.proc and self.proc.returncode is None:
             return
         self.jobs = {}
+        if self.svc.describer.running():                      # both together are too much for a small graphics card
+            await self.svc.describer.stop()
         dev = self.o["device"]
         if dev == "auto":
             dev = self.svc.store.get("device") or "auto"
@@ -150,6 +155,7 @@ class TextEngine:
 
     async def start(self):
         dev = self.o["device"] if self.o["device"] != "auto" else self.svc.store.get("device") or "gpu"
+        self.svc.describer.scan = True
         await self.svc.describer.start(dev != "cpu", self.o["cores"])
         self.device = "cpu" if dev == "cpu" else "gpu"
 
@@ -174,7 +180,9 @@ class TextEngine:
     async def stop(self):
         for t in list(self.tasks):
             t.cancel()
-        await self.svc.describer.stop()
+        self.svc.describer.scan = False
+        if self.svc.describer.idle():                         # otherwise the page still needs it
+            await self.svc.describer.stop()
 
 
 class Scan:
@@ -184,7 +192,7 @@ class Scan:
         self.halt = False
 
     def status(self):
-        s = dict(self.s, opts=self.opts)
+        s = dict(self.s, opts=self.opts, only=[self.svc.filters.sets[k]["name"] for k in self.opts["filter"] if k in self.svc.filters.sets])
         t = self.times if self.s["state"] in ("running", "paused") else ()
         if len(t) > 3 and t[-1] > t[0]:
             s["per_min"] = round(60 * (len(t) - 1) / (t[-1] - t[0]), 1)
@@ -232,8 +240,17 @@ class Scan:
                     return
             await self.start(o, self.svc.store.get("scan_left") if o.get("limit") else None)
 
-    def rows(self, phase):
-        """What is still to do, in the wanted order."""
+    async def lend(self):
+        """The page wants to use the graphics card for a moment. A scanner that only waits makes room; False: it is at work."""
+        e = self.engine
+        if self.s["state"] in ("starting", "running") and self.s.get("phase") == "look":
+            return False
+        if e and e.name == "look" and not e.jobs:
+            await e.stop()
+        return True
+
+    def rows(self, phase, only=None):
+        """What is still to do, in the wanted order. only: what the chosen filters match."""
         b, o = self.svc.brain, self.opts
         have = [r for (r,) in self.svc.store.q("SELECT row FROM descs")] if phase == "describe" else []
         with b.lock:
@@ -248,7 +265,7 @@ class Scan:
                 m[have] = False
             if o["folder"]:
                 m &= np.isin(b.folder[:n], [i for p, i in b.folders.items() if p.startswith(o["folder"])])
-            r = np.flatnonzero(m)
+            r = np.flatnonzero(b.both(m, only))
             key = {"new": lambda: -b.created[r], "old": lambda: b.created[r], "views": lambda: -b.views[r].astype(float),
                    "random": lambda: np.random.default_rng(5).random(len(r)), "untagged": lambda: b.tagged[r] * 1e12 - b.created[r]}[o["order"]]()
             r = r[np.argsort(key, kind="stable")]
@@ -265,7 +282,10 @@ class Scan:
         except asyncio.CancelledError:
             raise
         except Exception as exc:  # noqa: BLE001
-            log.exception("scan failed")
+            if isinstance(exc, (Gone, StashError)):
+                log.warning("scan stopped: %s", exc)
+            else:
+                log.exception("scan failed")
             self.s.update(state="error", why=str(exc)[:300])
         finally:
             if self.engine:
@@ -274,7 +294,8 @@ class Scan:
             self.s["ended"] = time.time()
 
     async def _phase(self, phase, Eng):
-        rows = [int(r) for r in await asyncio.to_thread(self.rows, phase)]
+        only = await self.svc.filters.pick(self.opts["filter"], 0)        # asked now, not when the scan was planned
+        rows = [int(r) for r in await asyncio.to_thread(self.rows, phase, only)]
         self.s.update(phase=phase, total=len(rows), done=0, failed=0)
         if phase == "look":
             await self._references()

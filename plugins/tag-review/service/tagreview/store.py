@@ -55,7 +55,7 @@ CREATE TABLE IF NOT EXISTS actions (
 CREATE TABLE IF NOT EXISTS tag_models (tag INTEGER PRIMARY KEY, data BLOB NOT NULL);
 CREATE TABLE IF NOT EXISTS texts (text TEXT PRIMARY KEY, vec BLOB NOT NULL);
 CREATE TABLE IF NOT EXISTS descs (row INTEGER PRIMARY KEY, text TEXT NOT NULL, model TEXT, ts REAL, written INTEGER NOT NULL DEFAULT 0);
-CREATE INDEX IF NOT EXISTS descs_w ON descs (written);     -- 0 not in Stash, 1 in Stash's details field, 2 the user has another text there
+CREATE INDEX IF NOT EXISTS descs_w ON descs (written);     -- 0 not in Stash, 1 in Stash's details field, 2 another text is there (or ours below it), 3 the user does not want it
 CREATE VIRTUAL TABLE IF NOT EXISTS descs_fts USING fts5 (text, content='', contentless_delete=1, tokenize='porter unicode61');
 CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT);
 """
@@ -117,8 +117,9 @@ class Store:
         """A new step in the history, or more of an earlier one (act). Returns its number."""
         if act is not None:
             old = json.loads(self.one("SELECT changes FROM actions WHERE id=?", (act,))[0])
-            for k, lst in changes.items():
-                for c in lst:
+            old["text"] = old.get("text", []) + changes.get("text", [])
+            for k in ("add", "del"):
+                for c in changes[k]:
                     same = next((o for o in old[k] if (o["kind"], o["field"], o["value"]) == (c["kind"], c["field"], c["value"])), None)
                     if same:
                         same["ids"] += c["ids"]
