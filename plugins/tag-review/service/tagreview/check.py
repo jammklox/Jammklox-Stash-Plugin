@@ -32,7 +32,7 @@ class Check:
                 tags.append(line(t.id, t.name, p / FULL))
         for i, (rows, p) in s.people.doubt().items():
             p = p[s.persons.visible(rows, only)]
-            if len(p) and i in s.people.info:
+            if len(p) and s.people.asks(i):
                 names.append(line(i, s.people.info[i]["name"], p))
         return {k: sorted(v, key=lambda x: (x["again"] < 50, -x["doubt"], -x["own"])) for k, v in (("tags", tags), ("people", names))}
 

@@ -65,7 +65,7 @@ class Inbox:
                 i, j = np.array(at).T
                 for k in np.flatnonzero(p.prob(p.sim[j])[:, 0] >= SURE):
                     r, who = int(rows[i[k]]), int(p.top[j[k], 0])
-                    if who not in p.has.get(r, ()) and r not in p.deny.get(who, ()):
+                    if p.asks(who) and who not in p.has.get(r, ()) and r not in p.deny.get(who, ()):
                         out[i[k]] = True
         return out
 
@@ -73,7 +73,7 @@ class Inbox:
         """For the menu: how many are new, how many of them have something sure to confirm, how many still have to be looked at."""
         b = self.svc.brain
         if time.time() - self.kept[0] > 3 or self.kept[1] != b.version:
-            v, r = b.version, self.rows()
+            v, r = b.version, self.rows(self.svc.shown())
             seen = r[b.fc[r] > 0]
             self.kept = time.time(), v, {"new": len(r), "clear": int(self._sure(seen).sum()), "waiting": int((b.state[r] == 0).sum())}
         return self.kept[2]

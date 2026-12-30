@@ -614,6 +614,73 @@ def test_what_performers_look_like():
         asyncio.run(go(d))
 
 
+def test_genders_not_asked_about_and_not_shown():
+    from tagreview.server import Server
+
+    async def go(d):
+        rng = np.random.default_rng(0)
+        _models(d, rng)
+        S = FakeStash(40)
+        S.perf = {i: {"name": n, "img": None, "gender": g} for i, (n, g) in enumerate([("Ann", "FEMALE"), ("Bob", "MALE"), ("Tia", "TRANSGENDER_FEMALE"), ("Uma", "")], 1)}
+        every = S.performers
+
+        async def performers():
+            return [(i, n, al, S.perf[i]["gender"], img, u) for i, n, al, _, img, u in await every()]
+        S.performers = performers
+        for i in range(1, 21):
+            S.items[i]["perfs"].add((i - 1) // 5 + 1)                       # 1-5 Ann, 6-10 Bob, 11-15 Tia, 16-20 Uma
+        S.items[1]["perfs"].add(2)                                          # Bob is on one of Ann's pictures
+        s = _service(d, S)
+        await s.sync()
+        row = {i: s.brain.rowof[(0, i)] for i in S.items}
+        # 21-24 Ann, 25-28 Bob, 29-32 Tia, 33-36 Uma: only recognized
+        _faces(s, rng, {row[i]: (i - 1) // 5 if i < 21 else (i - 21) // 4 for i in range(2, 37)}, 0.4)
+        server = Server(s)
+
+        def cand(i):
+            f = s.people.faces(row[i], 9)["faces"]
+            return f and f[0]["cand"] and f[0]["cand"][0]["name"]
+        assert [cand(i) for i in (21, 25, 29, 33)] == ["Ann", "Bob", "Tia", "Uma"] and s.shown() is None and await server.only({}) is None
+        s.describer = types.SimpleNamespace(available=lambda: False)
+        assert s.state()["genders"] == {"female": 1, "male": 1, "trans": 1, "none": 1}
+
+        await server.do_settings({"mute": ["male", "none"]}, None)
+        assert [cand(i) for i in (21, 25, 29, 33)] == ["Ann", [], "Tia", []], "their faces are gone too, nobody asks who that is"
+        assert [x["name"] for x in s.people.search("", 10)] == ["Ann", "Tia"] and [x["name"] for x in s.people.search("", 10, waiting=True)] == ["Ann", "Tia"]
+        assert not s.people.search("bo") and [x["name"] for x in s.people.search("bob")] == ["Bob"], "the whole name still finds him"
+        face = s.people.faces(row[21], 1)["faces"][0]["face"]
+        assert {x["name"] for x in s.people.more(face, 0, 20)} <= {"Ann", "Tia"}
+        assert {c["name"] for c in s.persons._names(s.people.emb[0].astype(np.float32), 9, 0)} <= {"Ann", "Tia"}
+        assert {x[0] for x in s.persons.unseen()} <= {1, 3}
+        assert s.shown() is None and s.persons.visible(np.array(list(row.values()))).all(), "nothing is hidden by that"
+        assert not s.persons.table(1)["list"], "and he does not turn up as an unknown person"
+
+        await server.do_settings({"mute": [], "hide": ["male"]}, None)
+        assert cand(25) == "Bob"
+        see = await server.only({})
+        assert {i for i in S.items if not see[row[i]]} == {1, *range(6, 11), *range(25, 29)}, "in Stash or recognized, also together with somebody else"
+        assert not s.persons.visible(np.array([row[25]]))[0]
+        s.settings["inbox_from"] = 1
+        assert set(s.inbox.rows(s.shown()).tolist()) == {r for r in row.values() if see[r]}
+        await s.decide("name", [{"rows": [row[25]], "perf": 2, "yes": False}], (), "not Bob")
+        s._shown = None
+        assert s.shown()[row[25]], "not him after all"
+        s.filters.pick = lambda keys: asyncio.sleep(0, np.arange(s.brain.n) < 20)
+        both = await server.only({"filter": ["x"]})
+        assert both.tolist() == [bool(a and r < 20) for r, a in enumerate(s.shown())]
+
+        await server.do_settings({"hide": ["male", "trans", "none"]}, None)
+        assert s.store.get("settings")["hide"] == ["male", "none", "trans"] and s.settings["mute"] == []
+        try:
+            await server.do_settings({"mute": ["x"]}, None)
+            raise AssertionError("must be refused")
+        except ValueError:
+            pass
+        s.store.db.close()
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
+        asyncio.run(go(d))
+
+
 def test_an_older_database_gets_the_new_column():
     with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
         st = Store(d + "/t.db")

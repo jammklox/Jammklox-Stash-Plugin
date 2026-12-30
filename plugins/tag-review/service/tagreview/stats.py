@@ -117,7 +117,7 @@ class Stats:
         mine = {(r, q) for r, q, y, _ in ans if y}
         own, named = Counter(), np.zeros(n, bool)
         with p.lock:
-            info = {i: v["name"] for i, v in p.info.items() if not v["private"]}
+            info = {i: v["name"] for i, v in p.info.items() if p.asks(i)}
             for r, ps in p.has.items():
                 if ps and r < n:
                     named[r] = True
@@ -142,7 +142,7 @@ class Stats:
                 d.update(acc(*L.quality(op, A[m, 3], A[m, 2], folder[m])))
             out.append(d)
         wait = np.zeros(n, bool)
-        wait[[r for r in row[sure & (known == 0)].tolist() if r < n]] = True
+        wait[[r for r in row[sure & (known == 0) & np.isin(perf, list(info))].tolist() if r < n]] = True
         top = A[A[:, 3] >= .75, 2]
         return out, {"names": steps(A[:, 3], A[:, 2]), "sure": [int(top.sum()), len(top)]}, wait, named
 
@@ -151,6 +151,7 @@ class Stats:
         p, b = self.svc.people, self.svc.brain
         with p.lock:
             i = np.flatnonzero(p.cluster >= least)
+            i = i[self.svc.persons.visible(p.row[i])]
             i = i[ok[np.minimum(p.row[i], len(ok) - 1)]] if len(ok) else i[:0]
             gid, fid = p.gid[i], p.fid[i]
         g, c = np.unique(gid, return_counts=True)

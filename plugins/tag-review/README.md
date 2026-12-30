@@ -238,6 +238,11 @@ A small language model (Qwen3.5 2B, run by llama.cpp) writes two or three senten
 - It never tags, names, marks or creates anything by itself. It only proposes.
 - It never suggests tags about somebody's **age, origin or family**, or about **who somebody is** ("Teen", "Asian", "Girlfriend"), or tags about files ("4K").
 - Under **Rules** you can name tags for **private people**. Everything with such a tag is left out completely: no suggestions, no names, no descriptions. Performers who appear there are never suggested.
+- Under **Rules** you can also choose by **gender** (men, trans, no gender set, women, intersex and non-binary), with two switches that do not depend on each other:
+  - *Don't ask about them*: they are not suggested or listed anywhere, and Swipe does not ask about them. Pictures with them still show up, for the tags and for the others in them. To enter such a name by hand, type the whole name.
+  - *Hide their pictures*: every picture and scene that has one of them in Stash, or in which the AI recognizes one, is gone from all tabs, also if somebody else is in it.
+
+  The gender is the one set in Stash. The AI does not guess it from a face, so people it does not recognize still show up. Scans go on as before, and nothing in Stash changes.
 - It sends nothing to the internet. The models are downloaded once by `setup.sh`.
 
 ## Good to know

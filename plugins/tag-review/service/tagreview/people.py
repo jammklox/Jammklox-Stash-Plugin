@@ -60,10 +60,18 @@ def similar(E, bk):
     return np.maximum.reduceat(E.astype(np.float32) @ bk[2].T, bk[1], axis=1)
 
 
+GENDERS = {"female": ("FEMALE",), "male": ("MALE",), "trans": ("TRANSGENDER_FEMALE", "TRANSGENDER_MALE"), "other": ("INTERSEX", "NON_BINARY"), "none": ("",)}     # as set in Stash; none: nothing is set
+
+
+def gender(g):
+    return next((k for k, v in GENDERS.items() if (g or "") in v), "other")
+
+
 class People:
     def __init__(self, store, brain, path=None):
         self.store, self.brain, self.path, self.lock = store, brain, path, threading.RLock()
         self.info = {}                                     # performer id -> {name, aliases, gender, private, used}
+        self.mute = set()                                  # kinds of GENDERS that are never asked about
         self._open = (0.0, {})
         self._empty()
 
@@ -114,10 +122,24 @@ class People:
 
     def load_names(self):
         private = {i for i, v in self.info.items() if v["private"]}
-        self.info = {i: {"name": n, "aliases": [a for a in (al or "").split("\n") if a], "gender": g, "private": bool(pr), "used": u, "img": img or ""}
+        self.info = {i: {"name": n, "aliases": [a for a in (al or "").split("\n") if a], "gender": g, "private": bool(pr), "used": u, "img": img or "",
+                         "mute": gender(g) in self.mute}
                      for i, n, al, g, pr, u, img in self.store.q("SELECT id, name, aliases, gender, private, used, img FROM perfs WHERE gone=0")}
         if private != {i for i, v in self.info.items() if v["private"]}:
             self.dirty = True
+
+    def asks(self, perf):
+        """May this performer be suggested, listed and asked about?"""
+        v = self.info.get(perf)
+        return bool(v) and not v["private"] and not v.get("mute")
+
+    def silent(self, j, p):
+        """This face (place j, best probability p) belongs to somebody who is never asked about, so the face is not shown either."""
+        who, row = int(self.perf[j]), int(self.row[j])
+        if who > 0:
+            return self.info.get(who, {}).get("mute", False)
+        who = int(self.top[j][0])
+        return p >= 0.5 and self.info.get(who, {}).get("mute", False) and row not in self.deny.get(who, ())
 
     def drop(self, rows):
         """These items are left out from now on: nothing remains of the faces in them."""
@@ -349,9 +371,13 @@ class People:
                 pr = self.prob(self.sim[idx])
                 known = self.has.get(row, set())
                 for k, j in enumerate(idx):
+                    if self.silent(j, pr[k][0]):
+                        continue
                     c = [{"id": int(p), "name": self.info[p]["name"], "p": round(100 * float(q), 1)} for p, q in zip(self.top[j], pr[k])
-                         if p in self.info and p not in known and row not in self.deny.get(int(p), ()) and self.sim[j][0] > -1]
+                         if p in self.info and not self.info[p].get("mute") and p not in known and row not in self.deny.get(int(p), ()) and self.sim[j][0] > -1]
                     is_known = next((int(p) for p, q, s in zip(self.top[j], pr[k], self.sim[j]) if int(p) in known and s > .2), None)
+                    if is_known and self.info.get(is_known, {}).get("mute"):
+                        continue
                     out.append({"face": int(self.fid[j]), "perf": int(self.perf[j]) or is_known, "seen": int(self.cluster[j]), "cand": c[:n]})
         if out:
             q = {i: (json.loads(b), t) for i, b, t in self.store.q("SELECT id, box, t FROM faces WHERE row=?", (int(row),))}
@@ -369,7 +395,7 @@ class People:
             o = np.argsort(-S[0])
             pr = self.prob(S[0][o][None])[0]
             lst = [{"id": int(ps[i]), "name": self.info[int(ps[i])]["name"], "p": round(100 * float(q), 1)} for i, q in zip(o, pr)
-                   if int(ps[i]) in self.info and int(ps[i]) not in self.has.get(row, ()) and row not in self.deny.get(int(ps[i]), ())]
+                   if int(ps[i]) in self.info and not self.info[int(ps[i])].get("mute") and int(ps[i]) not in self.has.get(row, ()) and row not in self.deny.get(int(ps[i]), ())]
             return lst[skip:skip + n]
 
     def guesses(self, least=0.5):
@@ -396,11 +422,13 @@ class People:
         return self._open[1]
 
     def search(self, text, n=12, skip=0, waiting=False):
-        """Names and aliases containing the text, best known first; waiting: first those with the most open suggestions."""
+        """Names and aliases containing the text, best known first; waiting: first those with the most open suggestions.
+        Those who are never asked about are only found by their whole name, so that they can still be entered by hand."""
         t, op = text.strip().lower(), self.open() if waiting else {}
         with self.lock:
             hit = [(bool(t) and not v["name"].lower().startswith(t), -op.get(i, 0), -v["used"], v["name"], i) for i, v in self.info.items()
-                   if (t in v["name"].lower() or any(t in a.lower() for a in v["aliases"])) and not (waiting and v["private"])]
+                   if (t in v["name"].lower() or any(t in a.lower() for a in v["aliases"])) and not (waiting and v["private"])
+                   and (not v.get("mute") or not waiting and t == v["name"].lower())]
         return [{"id": i, "name": nm, "used": -u, "open": -o} for _, o, u, nm, i in sorted(hit)[skip:skip + n]]
 
     def answer(self, row, perf, yes, face=None):

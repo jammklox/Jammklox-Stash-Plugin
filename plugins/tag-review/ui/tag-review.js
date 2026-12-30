@@ -1283,10 +1283,26 @@
       h("p", { class: "tgr-dim" }, st.sync.state === "running" ? T("Reading Stash's library: ", "Liest Stashs Bibliothek: ") + num(st.sync.done) + " / " + num(st.sync.total) : st.sync.state === "error" ? T("Sync failed: ", "Abgleich fehlgeschlagen: ") + st.sync.error : st.sync.at ? T("In step with Stash since ", "Abgeglichen um ") + clockTime(st.sync.at) : "", " ",
         st.sync.state !== "running" && h("button", { class: "tgr-b link", onclick: async function () { S.st.sync = { state: "running", done: 0, total: 0 }; render(); try { await api("sync", {}); } catch (e) { oops(e); } refresh(true); } }, T("now", "jetzt"))));
     var out = st.settings.leave_out;
+    /* Two things of their own: whom to ask about, and whose pictures to show. */
+    function genders() {
+      function box(what, g, label) {
+        var l = st.settings[what] || [];
+        return h("td", { class: "tgr-n" }, h("input", { type: "checkbox", "aria-label": label, checked: l.indexOf(g) >= 0, onchange: function (e) {
+          var o = {}; o[what] = e.target.checked ? l.concat([g]) : l.filter(function (y) { return y !== g; }); setting(o);
+        } }));
+      }
+      return [h("table", { class: "tgr-table tgr-gender" }, h("thead", null, h("tr", null, h("th", null, ""), h("th", { class: "tgr-n" }, T("Don't ask about them", "Nicht nach ihnen fragen")), h("th", { class: "tgr-n" }, T("Hide their pictures", "Ihre Bilder ausblenden")))),
+        h("tbody", null, [["male", T("Men", "Männer")], ["trans", "Trans"], ["none", T("No gender set", "Kein Geschlecht eingetragen")], ["female", T("Women", "Frauen")], ["other", T("Intersex, non-binary", "Inter, nicht-binär")]].map(function (g) {
+          return h("tr", null, h("td", null, g[1], " ", h("small", { class: "tgr-dim", text: num((st.genders || {})[g[0]]) })), box("mute", g[0], T("Don't ask about: ", "Nicht fragen nach: ") + g[1]), box("hide", g[0], T("Hide pictures of: ", "Bilder ausblenden von: ") + g[1]));
+        }))),
+        h("p", { class: "tgr-dim" }, T("Not asked about: they are not suggested, and only their whole name finds them in the lists. Hidden: every picture and scene with one of them is gone from all tabs, also if somebody else is in it. Faces the AI does not recognize have no gender, so they still show up. A performer you create here has none either until you set it in Stash.",
+          "Nicht gefragt: Sie werden nicht vorgeschlagen, und in den Listen findet sie nur der ganze Name. Ausgeblendet: Jedes Bild und jede Szene mit ihnen fehlt in allen Tabs, auch wenn noch jemand anderes darauf ist. Gesichter, die die KI nicht erkennt, haben kein Geschlecht und tauchen weiter auf. Auch ein Darsteller, den du hier anlegst, hat keines, bis du es in Stash einträgst."))];
+    }
     async function setting(x) { try { S.st.settings = await api("settings", x); await refresh(true); } catch (e) { oops(e); } }
     var set = h("div", { class: "tgr-card" }, h("h3", null, T("Rules", "Regeln")), h("label", null, T("Leave out completely: everything with one of these tags (private people)", "Ganz auslassen: alles mit einem dieser Tags (private Personen)")),
       h("div", { class: "tgr-chips" }, out.map(function (t) { return h("button", { class: "tgr-chip", title: T("Remove", "Entfernen"), onclick: function () { setting({ leave_out: out.filter(function (y) { return y !== t; }) }); } }, t, " ✕"); }), picker(T("+ tag", "+ Tag"), async function (q) { if (!S.tags) S.tags = (await api("tags")).tags; return search(S.tags.filter(function (t) { return out.indexOf(t.name) < 0; }), q); }, function (t) { setting({ leave_out: out.concat([t.name]) }); })),
       h("p", { class: "tgr-dim" }, T("No suggestions, no names, no descriptions for them (" + many(i.left_out, "item", "items") + "). Performers who appear there are never suggested (" + num(st.private) + ").", "Keine Vorschläge, keine Namen, keine Beschreibungen dafür (" + many(i.left_out, "Eintrag", "Einträge") + "). Darsteller, die dort vorkommen, werden nie vorgeschlagen (" + num(st.private) + ").")),
+      h("label", null, T("Performers by gender, as set in Stash", "Darsteller nach Geschlecht, wie in Stash eingetragen")), genders(),
       h("label", { class: "tgr-check" }, h("input", { type: "checkbox", checked: st.settings.faces, onchange: function (e) { setting({ faces: e.target.checked }); } }), T("Recognize performers by their face", "Darsteller am Gesicht erkennen")),
       h("label", { class: "tgr-check" }, h("input", { type: "checkbox", checked: st.settings.rush, onchange: function (e) { setting({ rush: e.target.checked }); } }), T("Look at new imports right away (for the Inbox)", "Neue Importe sofort anschauen (für den Eingang)")),
       (st.settings.no_markers || []).length > 0 && h("div", { class: "tgr-chips" }, h("span", { class: "tgr-lab self" }, T("Never proposed as markers", "Nie als Marker vorgeschlagen")), st.settings.no_markers.map(function (t) {

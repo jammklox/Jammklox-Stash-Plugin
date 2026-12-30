@@ -14,6 +14,7 @@ from aiohttp import web
 
 from .config import read_version
 from .filters import Gone
+from .people import GENDERS
 from .stash import StashError
 
 log = logging.getLogger("tag-review")
@@ -123,8 +124,12 @@ class Server:
         return r if isinstance(r, web.StreamResponse) else web.json_response(r, dumps=lambda o: json.dumps(o, default=float))
 
     async def only(self, q):
-        """What the chosen filters match (None: none chosen)."""
-        return await self.svc.filters.pick([str(k) for k in q.get("filter") or ()])
+        """What the chosen filters match, without the pictures of genders that are not shown (None: everything)."""
+        m, see = await self.svc.filters.pick([str(k) for k in q.get("filter") or ()]), await self.svc.fast(self.svc.shown)
+        if m is None or see is None:
+            return see if m is None else m
+        n = min(len(m), len(see))
+        return m[:n] & see[:n]
 
     # ---------------------------------------------------------------- reading
     async def do_state(self, q, req):
@@ -321,6 +326,11 @@ class Server:
         if "details" in q:
             s["details"] = bool(q["details"])
             self.svc.details_now()
+        if "mute" in q or "hide" in q:
+            new = {k: {str(x) for x in q.get(k, s[k])} for k in ("mute", "hide")}
+            if not (new["mute"] | new["hide"]) <= GENDERS.keys():
+                raise ValueError("no such gender")
+            await self.svc.fast(self.svc.genders, new["mute"], new["hide"])
         if "idle_minutes" in q:
             s["idle_minutes"] = min(120, max(1, int(q["idle_minutes"])))
             self.svc.viewer.minutes = s["idle_minutes"]

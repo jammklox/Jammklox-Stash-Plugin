@@ -104,6 +104,10 @@ class Atlas:
             del self.maps[next(k for k in self.maps if k)]
         return m
 
+    def sign(self, m):
+        """In the address of every tile. Other genders are hidden: another address, so the browser does not take the old tiles."""
+        return m["v"] + "".join("-" + g for g in self.svc.settings["hide"])
+
     def items(self):
         """Everything that has been scanned and is not private."""
         b = self.svc.brain
@@ -234,7 +238,7 @@ class Atlas:
         elif by == "kind":
             v[:] = MARK + (b.kind[:b.n] == 1)
         v = np.where(self.mask(q, only), v, 0)[rows]
-        return {"n": int((v > 0).sum()), "all": len(rows), "v": m["v"], "sure": int(((v >= SCALE + 60) & (v < MARK)).sum()), "colors": [int((v == MARK + k).sum()) for k in range(3)]}, v.tobytes()
+        return {"n": int((v > 0).sum()), "all": len(rows), "v": self.sign(m), "sure": int(((v >= SCALE + 60) & (v < MARK)).sum()), "colors": [int((v == MARK + k).sum()) for k in range(3)]}, v.tobytes()
 
     def labels(self, m):
         """Names for areas, for three distances: [[text, "tag" or "perf", id, column, row, items], ...] each."""
@@ -251,7 +255,7 @@ class Atlas:
             for k, r in enumerate(rows.tolist()):
                 for p in s.people.has.get(r, ()):
                     who.setdefault(p, []).append(k)
-            names += [((s.people.info[p]["name"], "perf", p), np.array(at)) for p, at in who.items() if len(at) >= 8 and p in s.people.info and not s.people.info[p]["private"]]
+            names += [((s.people.info[p]["name"], "perf", p), np.array(at)) for p, at in who.items() if len(at) >= 8 and s.people.asks(p)]
         small = 15 if len(rows) > 3000 else 5
         m["labels"] = [[[*w, round(x, 1), round(y, 1), n] for w, x, y, n in territories(m["x"], m["y"], m["G"], names, L, few=small)][:300] for L in (10, 24, 56) if L <= m["G"]]
         m["named"] = time.time(), b.version
@@ -291,7 +295,8 @@ class Atlas:
             raise ValueError("no such tile")
         g = m["grid"][ty * SIDE:(ty + 1) * SIDE, tx * SIDE:(tx + 1) * SIDE]
         cells = [((int(r), int(c)), int(m["rows"][g[r, c]])) for r, c in zip(*np.nonzero(g >= 0))]
-        cells = [(p, r) for p, r in cells if not b.skip[r] and not b.gone[r]]
+        see = await self.svc.fast(self.svc.persons.visible, np.array([r for _, r in cells], np.int64))
+        cells = [c for c, ok in zip(cells, see) if ok]
         name = (m["v"], px, tx, ty, tuple(r for _, r in cells))                   # one that has become private is not in the next one
         if name not in self.tiles:
             async with self.gate:
@@ -326,7 +331,7 @@ class Atlas:
         if m is None:
             return self._pack({"n": 0, "work": self.work.now, "gone": bool(key)})
         lab = await s.long(self.labels, m) if not self.work.busy else m.get("labels") or []
-        return self._pack({"n": len(m["rows"]), "G": m["G"], "v": m["v"], "at": m["at"], "labels": lab, "missing": missing, "work": self.work.now, "side": SIDE, "sizes": SIZES}, m["x"].tobytes(), m["y"].tobytes())
+        return self._pack({"n": len(m["rows"]), "G": m["G"], "v": self.sign(m), "at": m["at"], "labels": lab, "missing": missing, "work": self.work.now, "side": SIDE, "sizes": SIZES}, m["x"].tobytes(), m["y"].tobytes())
 
     async def do_paint(self, q, only):
         head, v = await self.svc.fast(self.paint, q, only)
@@ -356,7 +361,7 @@ class Atlas:
         """What is in this cell?"""
         s, b, m, x, y = self.svc, self.svc.brain, self.get(q.get("map")), int(q["x"]), int(q["y"])
         k = -1 if m is None or not (0 <= x < m["G"] and 0 <= y < m["G"]) else int(m["grid"][y, x])
-        if k < 0 or b.skip[m["rows"][k]] or b.gone[m["rows"][k]]:
+        if k < 0 or not (await s.fast(s.persons.visible, m["rows"][k:k + 1].astype(np.int64)))[0]:
             return {"item": None}
         r = int(m["rows"][k])
 

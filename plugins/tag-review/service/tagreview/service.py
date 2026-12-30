@@ -8,7 +8,7 @@ import os
 import re
 import sqlite3
 import time
-from collections import defaultdict
+from collections import Counter, defaultdict
 from concurrent.futures import ThreadPoolExecutor
 
 import numpy as np
@@ -25,7 +25,7 @@ from .inbox import Inbox
 from .made import Maker
 from .markers import Markers
 from .near import Near
-from .people import People
+from .people import People, gender
 from .persons import Persons
 from .scan import Scan, Viewer
 from .stash import PART, Stash, StashError
@@ -34,7 +34,8 @@ from .store import Store
 from .swipe import Swipe
 
 log = logging.getLogger("tag-review")
-SETTINGS = {"leave_out": [], "faces": True, "idle_minutes": 5, "details": False, "rush": True, "inbox_from": 0, "no_markers": []}
+SETTINGS = {"leave_out": [], "faces": True, "idle_minutes": 5, "details": False, "rush": True, "inbox_from": 0, "no_markers": [],
+            "mute": [], "hide": []}                                    # genders (people.GENDERS): never asked about | their pictures are not shown
 PLACE = {"tag_ids": ("item_tags", "tag"), "performer_ids": ("item_perfs", "perf")}         # Stash's name of a field -> our table and column
 
 
@@ -66,6 +67,7 @@ class Service:
         self.filters, self.stats = Filters(self.stash, self.brain), Stats(self)
         self.settings = dict(SETTINGS, **(self.store.get("settings") or {}))
         self.viewer.minutes = self.settings["idle_minutes"]
+        self.people.mute, self._shown = set(self.settings["mute"]), None
         self.quick, self.heavy, self.saver = ThreadPoolExecutor(2), ThreadPoolExecutor(1), ThreadPoolExecutor(1)    # pages | learning, scan results | decisions
         self.save_lock, self.sync_lock = asyncio.Lock(), asyncio.Lock()
         self.buf, self.buf_at, self.touched, self.fresh, self.tidied = [], time.time(), set(), [], time.time()
@@ -345,6 +347,38 @@ class Service:
         first, self._nude_at = not hasattr(self, "_nude_at"), since
         if first and rows:
             b.rescore([t for t in b.on_tags() if t.recipe["nude"]])
+
+    # ------------------------------------------------- who is not shown or asked about
+    def shown(self):
+        """Which items may be shown: those without a performer of a hidden gender, in Stash or recognized. None: all. Kept for 20 seconds."""
+        want, b, p = set(self.settings["hide"]), self.brain, self.people
+        if not want:
+            return None
+        kept = self._shown
+        if kept and kept[0] == (want, b.n) and time.time() - kept[1] < 20:
+            return kept[2]
+        n = b.n
+        m = np.ones(n, bool)
+        row, perf, _, _, known = p.guesses(.5)
+        with p.lock:
+            who = {i for i, v in p.info.items() if gender(v["gender"]) in want}
+            m[[r for r, ps in p.has.items() if r < n and not who.isdisjoint(ps)]] = False
+        r = row[np.isin(perf, list(who)) & (known != 1)]
+        m[r[r < n]] = False
+        self._shown = ((want, n), time.time(), m)
+        return m
+
+    def genders(self, mute, hide):
+        """New choice. Everything that was prepared with the old one is dropped."""
+        s = self.settings
+        s["mute"], s["hide"] = sorted(mute), sorted(hide)
+        self.people.mute, self._shown = set(mute), None
+        self.people.load_names()
+        self.people._open, self.inbox.kept = (0.0, {}), (0, None, None)
+        for m in self.atlas.maps.values():
+            m.pop("named", None)
+        with self.brain.lock:
+            self.brain.version += 1
 
     # ----------------------------------------------------------- scan results
     def missing_references(self, boxes=False):
@@ -835,6 +869,10 @@ class Service:
             np.maximum.at(s, np.repeat(r, c), self.feats.rows(f)[:, :SIG] @ v)
         with ThreadPoolExecutor(3) as pool:
             list(pool.map(one, range(0, len(rows), 6000)))
+        see = self.shown()
+        if see is not None:
+            rows = rows[b.both(np.ones(b.n, bool), see)[rows]]
+            s[~b.both(np.ones(len(s), bool), see)] = -9
         m, sd = float(s[rows].mean()) if len(rows) else 0, float(s[rows].std()) + 1e-6 if len(rows) else 1
         top = [int(r) for r in rows[np.argsort(-s[rows])][:n * 3] if s[r] > m + 2 * sd]
         out, seen = [], set()
@@ -920,7 +958,8 @@ class Service:
         out.update(ready=b.ready, busy=self.busy, sync=self.sync_state, scan=self.scan.status(), settings=self.settings, viewer=self.viewer.active(),
                    undo=u and {"id": u[0], "label": u[1], "ts": u[2]}, faces=self.people.F, describer=self.describer.available(),
                    describer_fast=self.store.get("device") != "cpu",
-                   inbox=self.inbox.count() if b.ready else None, private=sum(v["private"] for v in self.people.info.values()), job=self.job, slow_by=self.slow_by, pace=round(self.pace, 3))
+                   inbox=self.inbox.count() if b.ready else None, private=sum(v["private"] for v in self.people.info.values()),
+                   genders=dict(Counter(gender(v["gender"]) for v in self.people.info.values())), job=self.job, slow_by=self.slow_by, pace=round(self.pace, 3))
         w = dict(self.store.q("SELECT written, COUNT(*) FROM descs GROUP BY written"))
         out.update(descs=sum(w.values()), descs_open=w.get(0, 0), descs_in=w.get(1, 0))
         return out
