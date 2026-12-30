@@ -17,6 +17,7 @@ from . import describe, recipes
 from .atlas import Atlas
 from .brain import FULL, NUDE, Brain, Tag
 from .check import Check
+from .colors import Colors
 from .feats import SIG, Feats
 from .filters import Filters
 from .galleries import Galleries
@@ -76,6 +77,7 @@ class Service:
         self.maker, self.persons, self.check = Maker(self), Persons(self), Check(self)
         self.inbox, self.markers = Inbox(self), Markers(self)
         self.near, self.galleries, self.atlas, self.swipe = Near(self), Galleries(self), Atlas(self), Swipe(self)
+        self.colors = self.filters.colors = Colors(self)
         self.calc = ThreadPoolExecutor(1)                              # the map and the sets: minutes, one after the other
         self.filters.local.update({"=inbox": self.inbox.ids, "=faceless": self.persons.waiting, "=map": self.atlas.ids})
         self.done = {k: {r for (r,) in self.store.q("SELECT row FROM done WHERE what=?", (k,))} for k in ("inbox", "markers", "sets")}      # dealt with there
@@ -97,7 +99,7 @@ class Service:
     async def start(self):
         await self.stash.open()
         self.describer = describe.Describer(self.cfg, self.stash.http)
-        self.tasks = [asyncio.create_task(t) for t in (self._boot(), self._learn_loop())]
+        self.tasks = [asyncio.create_task(t) for t in (self._boot(), self._learn_loop(), self.colors.run())]
 
     async def stop(self):
         self.galleries.work.ended = self.atlas.work.ended = True
@@ -107,6 +109,7 @@ class Service:
             log.warning("a long save did not end in time: %r", exc)
         for t in self.tasks:
             t.cancel()
+        self.colors.close()
         if self.scan.engine:
             await self.scan.engine.stop()
         await self.describer.stop()
@@ -224,6 +227,7 @@ class Service:
             await self.slow(self._apply_skip, skip)
             await self.slow(self._nudenet)
             st.update(state="ok", at=time.time(), changed=new)
+            self.colors.news += new
             self.store.put("synced", st["at"])
 
     def _save_tags(self, tags):

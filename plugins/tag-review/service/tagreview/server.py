@@ -35,7 +35,7 @@ def public(req):
     return False
 
 
-MODULES = ("persons", "check", "inbox", "markers", "galleries", "atlas", "swipe")      # /api/inbox.page is do_page in inbox.py
+MODULES = ("persons", "check", "inbox", "markers", "galleries", "atlas", "swipe", "colors")      # /api/inbox.page is do_page in inbox.py
 
 
 class Server:

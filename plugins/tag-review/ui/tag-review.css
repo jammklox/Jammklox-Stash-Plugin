@@ -564,3 +564,26 @@ img.tgr-media { cursor: zoom-in; }
   .tgr-map.open { grid-template: minmax(0, 1fr) minmax(0, 1fr) / minmax(0, 1fr); }
   .tgr-map.open .tgr-mlegend { display: none; }
 }
+
+/* ---- color filter in the sidebar of Stash's own lists (color-filter.js) */
+.tgr-cf { padding: 0.25rem 0.6rem 0.8rem; display: flex; flex-direction: column; gap: 0.55rem; font-size: 0.9rem; }
+.tgr-cf button { font: inherit; color: inherit; cursor: pointer; }
+.tgr-cf-note { color: #ffb366; font-size: 0.85rem; }
+.tgr-cf-dot { display: inline-block; width: 0.8rem; height: 0.8rem; border-radius: 50%; border: 1px solid #a7b6c2; margin-left: 0.35rem; vertical-align: -0.1rem; }
+.tgr-cf-list { display: flex; flex-wrap: wrap; gap: 0.4rem; align-items: center; }
+.tgr-cf-c { display: inline-flex; align-items: center; border: 2px solid #4a5f6f; border-radius: 6px; overflow: hidden; }
+.tgr-cf-c.on { border-color: #f5f8fa; }
+.tgr-cf-c button { border: 0; width: 1.9rem; height: 1.7rem; padding: 0; }
+.tgr-cf-c button.x { width: 1.5rem; background: #30404d; }
+.tgr-cf-plus, .tgr-cf-any button { background: #394b59; border: 1px solid #4a5f6f; border-radius: 6px; padding: 0.2rem 0.6rem; }
+.tgr-cf-wheel { width: 200px; height: 200px; max-width: 100%; align-self: center; border-radius: 50%; cursor: crosshair; touch-action: none; }
+.tgr-cf-quick { display: flex; flex-wrap: wrap; gap: 0.3rem; justify-content: center; }
+.tgr-cf-quick button { width: 1.35rem; height: 1.35rem; padding: 0; border-radius: 50%; border: 1px solid #a7b6c2; }
+.tgr-cf-slide { display: grid; grid-template-columns: 1fr auto; margin: 0; }
+.tgr-cf-slide input { grid-column: 1 / -1; width: 100%; }
+.tgr-cf-slide output { color: #a7b6c2; font-variant-numeric: tabular-nums; }
+.tgr-cf-any { display: flex; }
+.tgr-cf-any button { flex: 1; border-radius: 0; }
+.tgr-cf-any button.on { background: #48aff0; border-color: #48aff0; color: #08222f; font-weight: 600; }
+.tgr-cf-check { display: flex; gap: 0.45rem; align-items: center; margin: 0; }
+.tgr-cf :focus-visible { outline: 2px solid #48aff0; outline-offset: 2px; }

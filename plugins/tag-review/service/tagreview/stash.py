@@ -136,6 +136,24 @@ class Stash:
                 return out
         return (await page(0))[1]                       # something is added or deleted all the time: then all at once
 
+    async def ordered(self, kind, criteria=None, text=None, sort=None, direction=None, size=60000):
+        """The same as a list in Stash's own order. Stash sorts everything again for every page, so these are big ones
+        (237,000 pictures by path: 23 s in pages of 10,000, 8 s like this)."""
+        fn, arg, ftype, field = KIND[kind][:4]
+        gate = asyncio.Semaphore(3)
+
+        async def page(n, extra="", size=size):
+            async with gate:
+                f = {k: v for k, v in (("page", n), ("per_page", size), ("q", text), ("sort", sort), ("direction", direction)) if v is not None}
+                d = await self.gql("query($c: %s, $f: FindFilterType) { %s(filter: $f, %s: $c) { %s %s { id } } }" % (ftype, fn, arg, extra, field), {"c": criteria or {}, "f": f})
+                return d[fn].get("count"), [int(x["id"]) for x in d[fn][field]]
+        count, out = await page(1, "count")
+        for _, more in await asyncio.gather(*(page(n) for n in range(2, (count - 1) // size + 2))):
+            out += more
+        if len(out) == count and len(set(out)) == count:
+            return out
+        return (await page(1, size=-1))[1]              # something was added or deleted in between: then all at once
+
     async def count(self, kind):
         fn = KIND[kind][0]
         return (await self.gql("{ %s(filter: {per_page: 1}) { count } }" % fn))[fn]["count"]

@@ -19,6 +19,8 @@ The page **Tag Review** in Stash's menu has these tabs:
 | [Tags](#tags), [Statistics](#statistics) | what the AI looks for, how often it is right, what it has learned from you |
 | [Scan & rules](#scan) | scanning, private people, and everything that was saved |
 
+It also adds a [color filter](#color-filter) to the sidebar of Stash's own **Images** and **Scenes** pages.
+
 **U** takes back the last step on every tab. If that step was made before you opened the page, it asks first. Older steps can be taken back one by one under *Scan & rules*.
 
 ## How it works
@@ -183,6 +185,25 @@ Several filters are combined with **AND**. A filter that was saved for pictures 
 
 The list is kept as it was when you chose the filter. A picture that gets its first tag therefore stays in *without tags* until you have checked the other tags as well. *Ask again* brings the list up to date.
 
+## Color filter
+
+Not a tab, but a section **Color** in the sidebar on the left of Stash's own lists: Images, Scenes, and the pictures and scenes of a performer, studio or tag. It finds what has a lot of a color.
+
+- **Choose a color** on the wheel or from the row below it. **+ Color** adds more; then *one of them* or *all of them* must be in the picture.
+- **Deviation** says how similar a color has to be. The bright part of the wheel shows what counts.
+- **At least this much of the picture**: 20 % is a good start.
+- **Most of this color first** sorts by the color. Otherwise Stash's sorting stays.
+
+It works together with all other filters and can be saved like them. Such a saved filter also works in Batch, Single and the scan here.
+
+- **It needs no AI scan.** Colors are looked at once, by themselves, right after the installation or update: about 4 ms per picture and 35 ms per scene, so 240,000 pictures and 23,000 scenes take roughly a quarter of an hour on an old 4-core processor. New files follow after a few minutes.
+- **The area counts**, not the thing: "a lot of red", not "a red dress". Black borders do not count. For a scene it is the average of the whole scene.
+- **Skin is a pale orange.** Orange, beige, brown and gray therefore match many pictures; use a small deviation. Red, green, blue and purple work best.
+- **The first list can take some seconds** in a big library (237,000 pictures sorted by path: 8 seconds), because Stash has to sort all of them. It is fetched as soon as you open the section, and kept for a quarter of an hour.
+- The total size next to the number of pictures is not shown while a color is chosen.
+- Pictures with a "leave out" tag are found too. Their colors are counted, nothing else.
+- Nothing is written to Stash. The label above the list says *custom field*, because that is the kind of condition Stash can keep for a plugin.
+
 ## Scan
 
 - **New imports** are looked at by themselves, see [Inbox](#inbox). A scan is for everything else.
@@ -217,7 +238,7 @@ A small language model (Qwen3.5 2B, run by llama.cpp) writes two or three senten
 
 ## Good to know
 
-- Data is in `/var/lib/tag-review`: the database with your answers, the fingerprints (about 1.7 GB per 500,000 pictures and frames), the map and the models. If the folder is lost, the tags in Stash stay, but the scan starts again.
+- Data is in `/var/lib/tag-review`: the database with your answers, the fingerprints (about 1.7 GB per 500,000 pictures and frames), the colors (about 0.6 KB per picture or scene), the map and the models. If the folder is lost, the tags in Stash stay, but the scan starts again.
 - Memory: about 1 GB, about 3 GB for a library with 250,000 items and hundreds of tags.
 - **Saving is slow?** Some plugins start a program every time a picture changes. Then every saved picture takes 0.1 to 0.3 seconds instead of a thousandth, also when you tag in Stash itself. *Scan & rules* names such a plugin. The page does not wait for it: you can go on while it saves. Just do not close the tab as long as it says "saving".
 - **Undo** takes away exactly what a step has created: markers, a gallery, a new performer. If you have changed it in Stash since then, it stays and the page says so.

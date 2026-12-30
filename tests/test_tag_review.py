@@ -23,7 +23,7 @@ import numpy as np
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "plugins", "tag-review", "service"))
 
 from tagreview import brain as B  # noqa: E402
-from tagreview import describe, feats, filters, learn, people, recipes, scan  # noqa: E402
+from tagreview import colors, describe, feats, filters, learn, people, recipes, scan  # noqa: E402
 from tagreview.service import Service  # noqa: E402
 from tagreview.stash import StashError  # noqa: E402
 from tagreview.store import Store  # noqa: E402
@@ -1140,6 +1140,187 @@ def test_filters_choose_pictures_and_scenes():
         except filters.Gone as exc:
             assert exc.key == "1"
     asyncio.run(go())
+
+
+# ------------------------------------------------------------------ the color filter in Stash's own lists
+def _picture(*parts, size=(96, 96), sprite=False):
+    """Parts of the width as (share, color); sprite: the same picture in all 81 places."""
+    from PIL import Image
+    im, x = Image.new("RGB", size), 0
+    for share, c in parts:
+        im.paste(c, (x, 0, x + round(share * size[0]), size[1]))
+        x += round(share * size[0])
+    if sprite:
+        big = Image.new("RGB", (size[0] * 9, size[1] * 9))
+        for i in range(81):
+            big.paste(im, (i % 9 * size[0], i // 9 * size[1]))
+        im = big
+    b = io.BytesIO()
+    im.save(b, "PNG")
+    return b.getvalue()
+
+
+def _much(h, color, dev=40):
+    return float(colors.SHARE[h] @ colors.weights(color, dev))
+
+
+RED, BLUE, GRAY, SKIN, GREEN = "#d62828", "#2358d0", "#808080", "#e0ac8b", "#2e9e44"
+
+
+def test_how_much_of_a_color():
+    for c in (RED, BLUE, GRAY, SKIN, GREEN, "#000000", "#ffffff"):
+        h = colors.look(_picture((1, c)))
+        assert _much(h, c) > 0.95, c
+        others = [_much(h, o) for o in (RED, BLUE, GRAY, GREEN, "#000000", "#ffffff") if o != c]
+        assert max(others) < 0.05, (c, others)
+    h = colors.look(_picture((0.5, RED), (0.3, BLUE), (0.2, GRAY)))
+    assert abs(_much(h, RED) - 0.5) < 0.03 and abs(_much(h, BLUE) - 0.3) < 0.03 and _much(h, GREEN) == 0
+    h = colors.look(_picture((1, "#7a1717")))                              # the same red in the shade, and a pale one
+    assert _much(h, RED, 40) > 0.9 > 0.1 > _much(h, RED, 5)
+    many = [colors.weights(RED, d).sum() for d in range(0, 101, 10)]
+    assert many == sorted(many) and many[0] < many[-1] / 10, "more deviation never finds less"
+    assert _much(colors.look(_picture((1, SKIN))), RED, 55) < 0.05, "skin is not red"
+
+
+def test_black_borders_do_not_count():
+    wide = _picture((0.25, "#000000"), (0.5, GREEN), (0.25, "#000000"))
+    assert _much(colors.look(wide), GREEN) > 0.95
+    assert _much(colors.look(_picture((0.25, "#000000"), (0.5, GREEN), (0.25, "#000000"), size=(160, 90), sprite=True), True), GREEN) > 0.95
+    assert _much(colors.look(_picture((1, "#000000"))), "#000000") > 0.95, "a black picture is still black"
+
+
+def test_the_color_condition():
+    mine = {"field": "Color", "modifier": "INCLUDES", "value": ["#D62828 \u00b125", "#2358d0", "\u226535%", "most first"]}
+    other = {"field": "Camera", "modifier": "EQUALS", "value": ["x"]}
+    assert colors.split({"organized": True, "custom_fields": [other, mine]}) == (
+        {"organized": True, "custom_fields": [other]}, {"groups": [[(RED, 25), (BLUE, 40)]], "least": 0.35, "first": True})
+    assert colors.split({"custom_fields": [mine]})[0] == {}, "nothing of it reaches Stash"
+    assert colors.split({"custom_fields": [other]}) == ({"custom_fields": [other]}, None) and colors.split(None) == ({}, None)
+    try:
+        colors.split({"custom_fields": [dict(mine, value=["nonsense"])]})
+        raise AssertionError("no error")
+    except ValueError:
+        pass
+
+
+def test_color_filter_from_scan_to_page():
+    shots = {1: ((1, RED),), 2: ((0.6, RED), (0.4, BLUE)), 3: ((1, BLUE),), 4: ((0.3, RED), (0.7, GRAY)), 5: ((1, GREEN),), 6: ((0.9, BLUE), (0.1, RED))}
+
+    class Stash(FakeStash):
+        asked = 0
+
+        async def ordered(self, kind, criteria=None, text=None, sort=None, direction=None):
+            self._ok()
+            self.asked += 1
+            return sorted((i for i in self.items if (criteria or {}).get("organized") is None or i % 2), reverse=direction == "DESC")
+
+        async def ids(self, kind, criteria=None, text=None):
+            return set(await self.ordered(kind, criteria)) if kind == 0 else set()
+
+    async def go(d):
+        _models(d, np.random.default_rng(0))
+        st = Stash(6)
+        s = _service(d, st)
+        c, looked = s.colors, []
+
+        async def ask(jobs):                                               # instead of the other process and Stash's pictures
+            looked.extend(j[1] for j in jobs)
+            return [(colors.FAILED, None) if j[1] == 5 and len(looked) <= 6 else (colors.GOOD, colors.look(_picture(*shots[j[1]]))) for j in jobs]
+        c._ask = ask
+        await s.sync()
+        await c._do(c._open)
+        await c.scan()
+        assert sorted(looked) == [1, 2, 3, 4, 5, 6] and c.s["state"] == "ok" and c.s["done"] == c.s["total"] == 6
+
+        async def find(*groups, least=20, first=False, page=1, size=40, **k):
+            end = ["\u2265%d%%" % least] + ["most first"] * first
+            f = {"kind": 0, "find": {"page": page, "per_page": size, "sort": k.pop("sort", "path"), "direction": k.pop("way", "ASC")}, "fresh": k.pop("fresh", 0),
+                 "object": dict(k, custom_fields=[{"field": "Color", "modifier": "INCLUDES", "value": list(g) + end} for g in groups])}
+            r = await c.do_find(f)
+            return r["count"], r["ids"]
+        assert await find([RED]) == (3, [1, 2, 4])
+        assert await find([RED], way="DESC") == (3, [4, 2, 1]), "Stash's order stays"
+        assert await find([RED], least=50) == (2, [1, 2])
+        assert await find([RED, BLUE]) == (5, [1, 2, 3, 4, 6]), "one of them"
+        assert await find([RED], [BLUE]) == (1, [2]), "all of them"
+        assert await find([RED], least=5, first=True) == (4, [1, 2, 4, 6]) and await find([BLUE], first=True) == (3, [3, 6, 2])
+        assert await find([RED], page=2, size=2) == (3, [4]) and await find([RED], page=9) == (3, []) and await find([RED], size=-1) == (3, [1, 2, 4])
+        assert await find([RED], organized=True) == (1, [1]), "together with another condition"
+        assert await find([GREEN]) == (0, []), "5 could not be read"
+
+        n = st.asked
+        await find([BLUE], least=70)
+        assert st.asked == n, "Stash's order is kept"
+        del st.items[1]
+        assert (await find([RED], fresh=1))[1] == [1, 2, 4] and (await find([RED], fresh=2))[1] == [2, 4], "after deleting something it is asked again"
+
+        looked.clear()
+        st.items[7] = {"tags": set(), "perfs": set(), "at": 2000}
+        shots[7] = ((1, GREEN),)
+        await s.sync()
+        await c.scan()
+        assert looked == [7], "only what is new"
+        looked.extend([0] * 9)
+        await c.scan(True)
+        assert looked[-1] == 5 and len(looked) == 11 and await find([GREEN], fresh=2) == (2, [5, 7]), "failed ones get another chance"
+
+        again = colors.Colors(s)
+        await again._do(again._open)
+        assert (again.ok[:s.brain.n] == c.ok[:s.brain.n]).all() and (again.value({"groups": [[(RED, 40)]]}) == c.value({"groups": [[(RED, 40)]]})).all(), "the same after a restart"
+
+        s.filters.stash = st
+        s.filters.types = {"ImageFilterType": dict(IMAGE, custom_fields="CustomFieldCriterionInput")}
+        s.filters.saved = lambda: _soon({"9": {"name": "red", "mode": "IMAGES", "object_filter": {"custom_fields": [{"field": "Color", "modifier": "INCLUDES", "value": [RED]}]}}})
+        rows = np.flatnonzero(await s.filters.pick(["9"]))
+        assert sorted(s.brain.id[rows].tolist()) == [2, 4], "saved filters work in Batch and Single too"
+
+        st.dead = True
+        try:
+            await find([RED], fresh=2)
+            raise AssertionError("no error")
+        except StashError:
+            st.dead = False
+        assert (await find([RED]))[0] == 2, "an error is not kept"
+        s.store.db.close()
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
+        asyncio.run(go(d))
+
+
+async def _soon(x):
+    return x
+
+
+def test_pictures_that_stash_cannot_give():
+    """An empty thumbnail: the original. No sprite: the cover. Stash away: nobody is blamed."""
+    import http.server
+    gives = {"/image/1/thumbnail": _picture((1, RED)), "/image/2/thumbnail": b"", "/image/3/thumbnail": b"no picture", "/scene/1/vtt/sprite": _picture((1, BLUE), size=(16, 9), sprite=True),
+             "/scene/2/vtt/sprite": b"", "/scene/2/screenshot": _picture((1, GREEN))}
+
+    class H(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):
+            b = gives.get(self.path)
+            self.send_response(404 if b is None else 200)
+            self.end_headers()
+            self.wfile.write(b or b"")
+
+        def log_message(self, *a):
+            pass
+    srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), H)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    url = "http://127.0.0.1:%d" % srv.server_port
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
+        with open(d + "/2.png", "wb") as fh:
+            fh.write(_picture((1, GRAY)))
+        r = colors.analyse(url, "", [(0, 1, ""), (0, 2, d + "/2.png"), (0, 3, d + "/none.png"), (1, 1, ""), (1, 2, ""), (1, 3, "")])
+    assert [x[0] for x in r] == [colors.GOOD, colors.GOOD, colors.FAILED, colors.GOOD, colors.POOR, colors.FAILED]
+    assert min(_much(r[i][1], c) for i, c in ((0, RED), (1, GRAY), (3, BLUE), (4, GREEN))) > 0.95
+    srv.shutdown()
+    srv.server_close()
+    try:
+        colors.analyse(url, "", [(0, 1, "")])
+        raise AssertionError("no error")
+    except colors.Down:
+        pass
 
 
 # ------------------------------------------------------------------ the describing model, used by the page and by a scan
