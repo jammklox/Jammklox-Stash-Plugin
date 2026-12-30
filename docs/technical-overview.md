@@ -10,6 +10,7 @@ plugins/image-duplicate-checker/
 plugins/stack-hub/
 plugins/stashai-local/
 plugins/tag-review/
+plugins/aspect-ratio-filter/
 docs/
 ```
 
@@ -456,3 +457,26 @@ If the worker dies, everything that was in work is tried again one by one. An it
 - `TAG_REVIEW_BIND=127.0.0.1 TAG_REVIEW_DATA=… sh service/run.sh` runs it without systemd.
 - `TAG_REVIEW_LLAMA=…` points to another folder with a `llama-server`, for example one that always gives the same answer.
 - Tests: `tests/test_tag_review.py` (rules, learning, names, login check, broken saves, undo, descriptions, saved filters, statistics, sync, scan, long saves, and every tab of 0.3, all with a simulated Stash and scanner; needs numpy, aiohttp, Pillow and onnxruntime, takes about 12 s).
+
+## 7. Aspect Ratio Filter (`aspect-ratio-filter`)
+
+**What it does:** a section "Aspect ratio" in the sidebar of Stash's Images and Scenes pages. One script and one stylesheet, no Python, no service, no data of its own. User docs: [plugins/aspect-ratio-filter/README.md](../plugins/aspect-ratio-filter/README.md).
+
+```
+section in the sidebar ──► Stash's filter: custom_fields [{field: "Aspect ratio", modifier: INCLUDES, value: ["16:9 ±3%"]}]
+window.fetch, only FindImages / FindImagesMetadata / FindScenes with that condition:
+   1. other conditions or a search text?  Stash's own query for their ids, sorted by id, 5,000 per page, 3 at a time   (listed)
+   2. mutation querySQL: count and sums; the ids of this page, in Stash's order                                        (list, order, ruleSql)
+   3. Stash's own query with image_ids / scene_ids instead of the filter, and the real count put in
+```
+
+- **The idea is that of the color filter** (section 6), with two differences: the answer comes from Stash's database instead of a service, and only one page is ever sorted. Asking Stash for all ids in the order of the path takes 34 s for 240,000 pictures, `querySQL` with `limit 40` takes 0.16 s.
+- **How a choice is written:** `16:9 exact`, `16:9 ±3%`, `wider than 16:9`, `16:9 or wider` (and `narrower`), with ` ⇄` for both directions. One condition with several values = one of them, several conditions = all of them, `EXCLUDES` = none of them. `entry()` reads it, `text()` writes it. Saved filters contain these texts, so old forms must stay readable.
+- **Only numbers from `name()` and names from fixed lists get into the SQL.** The filter comes from the address of the page, so somebody else may have written it.
+- **`fits()` and `sqlFits()` are the same rule**, once for the numbers on the page and once for the list. Change both.
+- **`order()` repeats the orders of Stash** (`pkg/sqlite/image.go`, `scene.go`). An order it does not know (new in Stash, or `perceptual_similarity`) still works, only slower: then Stash sorts the ids in step 1. After an update of Stash, run the test, it compares every order with Stash itself.
+- **More than half of the library matches the other conditions:** then `listed()` asks for `NOT` of them, which is the shorter list. That is only right if both counts add up to the total. With empty fields they don't (no rating is neither above nor below 3 stars), and then the long list is used.
+- **`listen()` runs twice**, when the script is loaded and when the page is drawn for the first time. The last one that takes over `window.fetch` is asked first, and that has to be this plugin: the color filter would hand our condition to its service. If a color is chosen, its service also decides the order ("most first").
+- **Other requests of the sidebar** ("performers with such pictures") get the filter without our condition (`clean`), otherwise Stash would find nobody.
+- **One change at a time** (`send`): see "Two filter changes at once" in the lessons learned.
+- **Tests:** `tests/test_aspect_ratio_filter.py` with a real Stash and a browser: rules against a second calculation, all orders against Stash, other conditions, and the page itself.
