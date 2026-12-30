@@ -87,7 +87,7 @@ The page has a **preview**: enter an image id and try the unsaved settings on it
 
 ## Body Quiz
 
-A game behind the gamepad icon in the navbar (route `/body-quiz`; laid out for wide screens, 16:9 and 21:9, and for phones): body parts cut out of your pictures by NudeNet's boxes, and you name the performer. It works whether Beta Safe is on or off, but needs Stash opened on port 9998 like the rest of the plugin.
+A game behind the **Game** tab in the navbar (route `/body-quiz`; laid out for wide screens, 16:9 and 21:9, and for phones): body parts cut out of your pictures by NudeNet's boxes, and you name the performer. It works whether Beta Safe is on or off, but needs Stash opened on port 9998 like the rest of the plugin.
 
 - **Which pictures:** an image counts for a part only when it's clear whose part it is. Breasts, pussy, cock and male chest need exactly one tagged performer of that gender; feet, armpits, ass, anus and belly need exactly one tagged performer (or, as an option, one per gender). Pictures where NudeNet sees more faces than tagged performers are skipped. The *Play* page shows how many pictures and performers each preset can use.
 - **Modes:** Who's this? (choices or typed name, with or without autocomplete), Match-up, Find theirs, Training (Leitner flashcards for weak spots), Zoom-out, Odd one out, Same or not?, and the Strip round. Time attack and Sudden death can wrap the quiz modes.

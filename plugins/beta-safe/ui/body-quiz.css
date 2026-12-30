@@ -233,6 +233,3 @@
   .bq-next { position: fixed; left: .5rem; right: .5rem; width: auto; z-index: 1030; }
   .bq-answered { padding-bottom: 4rem; }
 }
-
-/* navbar icon */
-.bq-nav { display: inline-flex; align-items: center; justify-content: center; }
