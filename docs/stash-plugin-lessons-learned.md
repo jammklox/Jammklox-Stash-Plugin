@@ -40,6 +40,13 @@ Notes from building the plugins in this repo against **Stash v0.32**. Where a no
 - **`findImages(image_ids: [])` and `findScenes(scene_ids: [])` mean "no restriction"**, not "nothing". With ids, the filter and the page are ignored, the order of the ids is kept, and one id that does not exist makes the whole query fail.
 - **`performers_filter` inside an image filter finds nothing with some conditions**, for example `birth_year`, although the same condition works in `findPerformers`. Ask for the performers first, then for `performers: {modifier: INCLUDES, value: […ids]}`.
 
+- **`mutation { querySQL(sql, args) { columns rows } }`** runs SQL in Stash's own database, also for a script in the page (verified). With it a plugin can answer questions that the API has no filter for, without a service.
+  - Stash's own additions work in it: `COLLATE NATURAL_CI`, `regexp`, `basename`, `phash_distance`, and also `json_each(?)` for long lists of ids (48,000 ids: 0.04 s).
+  - It uses Stash's only writing connection, also for a `SELECT`. So keep it short: while it runs, nothing can be saved. The other way round, saves in the background did not slow it down noticeably.
+  - `execSQL` next to it can change anything. Never put text from a filter or an address into the SQL.
+  - An error message repeats the whole SQL and all arguments first. The reason is at the end.
+- **`NATURAL_CI` never says "equal"**, not even for two equal names. So a second sort column after it has no effect, and items with equal titles can change places between two pages. That is Stash's own behaviour.
+- **`NOT: {…}` around a filter is not simply the rest:** items with an empty field are in neither of the two.
 - **`is_missing: "galleries"`** finds pictures without a gallery, `has_markers: "true"` scenes with markers (a string, not a boolean).
 
 ## Images, galleries and deleting (verified v0.32)
@@ -94,6 +101,9 @@ Notes from building the plugins in this repo against **Stash v0.32**. Where a no
   - `fetch(…, {credentials: "include"})` sends Stash's `session` cookie along, because cookies don't care about the port. The service forwards it to `/graphql` to check the login, so it needs no login of its own.
   - The service has to answer with CORS headers for exactly this origin (`Access-Control-Allow-Credentials: true` doesn't work with `*`). Accept only the same host name, and only `application/json` in POSTs, so that other websites can't trigger anything.
   - Refuse public addresses (also in `X-Forwarded-For`) while Stash has no login. Stash does that itself, but to Stash every request of the service looks local.
+- **Two filter changes at once can end in an endless loop** (verified v0.32). Stash writes the filter into the address and reads it from there again, and it always writes it twice, because it compares `c=…` with `?c=…`. If a second `setFilter` arrives in between, the list jumps back and forth between both filters for ever. On a slow computer some quick clicks are enough. So send the next change only when the `filter` you get has the last one in it.
+- **A condition that only your plugin understands also reaches other requests.** The sections of the sidebar ask for "performers with pictures like this" (`performer_filter: {images_filter: …}`). Take your condition out there, or these sections are empty.
+- **All plugin scripts are loaded before the page is drawn.** A `patch.before("App", …)` therefore runs after every other plugin, for example to be the last one that takes over `window.fetch`.
 - **No iframes:** Stash's content security policy has `child-src 'none'`, so a page (or a test) cannot show another Stash page inside itself.
 - **On phones (up to 576 px) Stash's menu bar is at the bottom.** It is `position: fixed`, and the body gets `padding-bottom` instead of `padding-top`. Everything of yours that sticks to the lower edge disappears behind it. Read the padding of `body` instead of assuming a number, also after a resize.
 - **The window scrolls, not your container.** Stash's pages have no scrolling area of their own.

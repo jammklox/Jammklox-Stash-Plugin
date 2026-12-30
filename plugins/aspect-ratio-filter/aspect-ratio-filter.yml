@@ -1,0 +1,10 @@
+name: Aspect Ratio Filter
+description: Adds "Aspect ratio" to the filters on the left of Stash's Images and Scenes pages - presets from 32:9 to 1:1 in both directions, your own ratios, exact, with a deviation, wider or narrower. Works with every other filter and with saved filters. No scan, no service and no setup, because Stash already knows the size of every file.
+version: 0.1.0
+url: https://github.com/jammklox/Jammklox-Stash-Plugin
+
+ui:
+  javascript:
+    - ui/aspect-ratio-filter.js
+  css:
+    - ui/aspect-ratio-filter.css

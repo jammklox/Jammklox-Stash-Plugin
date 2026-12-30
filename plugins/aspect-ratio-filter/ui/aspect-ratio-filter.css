@@ -1,0 +1,43 @@
+/* The section "Aspect ratio" in the sidebar of Stash's own lists. Looks like the color filter of Tag Review. */
+.arf { padding: 0.25rem 0.6rem 0.8rem; display: flex; flex-direction: column; gap: 0.55rem; font-size: 0.9rem; }
+.arf button { font: inherit; color: inherit; cursor: pointer; }
+.arf-dim { color: #a7b6c2; font-size: 0.85rem; }
+.arf-dot { color: #48aff0; font-size: 0.8rem; margin-left: 0.5rem; white-space: normal; }
+.arf-list { display: flex; flex-wrap: wrap; gap: 0.4rem; align-items: center; min-height: 2rem; }
+.arf-c { display: inline-flex; align-items: center; border: 2px solid #4a5f6f; border-radius: 6px; overflow: hidden; }
+.arf-c.on { border-color: #f5f8fa; }
+.arf-c button { border: 0; background: #394b59; height: 1.7rem; padding: 0 0.45rem; white-space: nowrap; }
+.arf-c button.x { width: 1.5rem; padding: 0; background: #30404d; }
+.arf-plus, .arf-any button { background: #394b59; border: 1px solid #4a5f6f; border-radius: 6px; padding: 0.2rem 0.6rem; }
+.arf-any { display: flex; }
+.arf-any button { flex: 1 1 auto; border-radius: 0; padding: 0.2rem 0.25rem; }
+.arf-any button + button { border-left: 0; }
+.arf-any button:first-child { border-radius: 6px 0 0 6px; }
+.arf-any button:last-child { border-radius: 0 6px 6px 0; }
+.arf-any button.on { background: #48aff0; border-color: #48aff0; color: #08222f; font-weight: 600; }
+.arf-fan { width: 200px; height: 200px; max-width: 100%; align-self: center; cursor: crosshair; touch-action: none; }
+.arf-fan .arc { fill: #202b33; stroke: #4a5f6f; }
+.arf-fan .area { fill: #48aff0; fill-opacity: 0.4; }
+.arf-fan .all { fill: #5c7080; }
+.arf-fan .hit { fill: #48aff0; }
+.arf-fan .ray { stroke: #48aff0; stroke-width: 1.5; }
+.arf-fan rect { fill: #f5f8fa; fill-opacity: 0.12; stroke: #f5f8fa; stroke-width: 2; }
+.arf-fan circle { fill: #f5f8fa; stroke: #10161a; stroke-width: 2; }
+.arf-fan text { fill: #f5f8fa; font-size: 15px; font-weight: 600; text-anchor: middle; paint-order: stroke; stroke: #10161a; stroke-width: 3px; pointer-events: none; }
+.arf-fan.none rect, .arf-fan.none circle { opacity: 0.35; }
+.arf-quick { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 0.3rem; }
+.arf-quick button { display: flex; flex-direction: column; align-items: center; background: #30404d; border: 1px solid #4a5f6f; border-radius: 6px; padding: 0.25rem 0 0.15rem; line-height: 1.15; }
+.arf-quick button:hover { background: #394b59; }
+.arf-quick button.on { border-color: #48aff0; background: #1f4b66; }
+.arf-quick b { font-size: 0.8rem; font-weight: 600; }
+.arf-quick small { color: #a7b6c2; font-size: 0.7rem; white-space: nowrap; }
+.arf-shape { display: flex; width: 22px; height: 22px; align-items: center; justify-content: center; }
+.arf-shape i { display: block; border: 1.5px solid #ced9e0; border-radius: 1px; box-sizing: border-box; }
+.arf-own { display: flex; align-items: center; gap: 0.6rem; margin: 0; }
+.arf-own input { flex: 1; min-width: 0; height: 1.9rem; padding: 0.1rem 0.5rem; }
+.arf-own input[aria-invalid="true"] { box-shadow: 0 0 0 2px #db3737; }
+.arf-slide { display: grid; grid-template-columns: 1fr auto; margin: 0; }
+.arf-slide input { grid-column: 1 / -1; width: 100%; }
+.arf-slide output { color: #a7b6c2; font-variant-numeric: tabular-nums; }
+.arf-check { display: flex; gap: 0.45rem; align-items: center; margin: 0; }
+.arf :focus-visible { outline: 2px solid #48aff0; outline-offset: 2px; }
