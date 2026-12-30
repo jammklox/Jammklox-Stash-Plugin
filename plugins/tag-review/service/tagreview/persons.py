@@ -23,8 +23,9 @@ class Persons:
         b = self.svc.brain
         with b.lock:
             m = ~b.gone[rows] & ~b.skip[rows]
-        if only is not None:
-            m &= np.append(only, False)[np.minimum(rows, len(only))]
+        for x in (only, self.svc.shown()):
+            if x is not None:
+                m &= np.append(x, False)[np.minimum(rows, len(x))]
         return m
 
     def _tiles(self, idx):
@@ -46,7 +47,7 @@ class Persons:
             s = similar(v[None], bk)
             o = np.argsort(-s[0])[:n]
             pr = p.prob(s[0][o][None])[0]
-            return [{"id": int(bk[0][i]), "name": p.info[int(bk[0][i])]["name"], "p": round(100 * float(q), 1)} for i, q in zip(o, pr) if int(bk[0][i]) in p.info and 100 * q >= least]
+            return [{"id": int(bk[0][i]), "name": p.info[int(bk[0][i])]["name"], "p": round(100 * float(q), 1)} for i, q in zip(o, pr) if p.asks(int(bk[0][i])) and 100 * q >= least]
 
     # -------------------------------------------------- what performers look like
     def _typical(self, pid):
@@ -196,7 +197,7 @@ class Persons:
         p = self.svc.people
         with p.lock:
             seen = set(p.refs) | set(np.unique(p.perf[:p.F]).tolist())      # also those whose face was confirmed a moment ago
-            return [(i, i in seen) for i, v in p.info.items() if not v["private"] and (i not in seen or not v["img"])]
+            return [(i, i in seen) for i, v in p.info.items() if p.asks(i) and (i not in seen or not v["img"])]
 
     def faceless(self, skip=0, n=20):
         """These performers, those with the most pictures first, and faces from their own pictures that could show them."""

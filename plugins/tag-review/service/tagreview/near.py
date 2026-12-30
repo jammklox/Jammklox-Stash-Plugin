@@ -229,5 +229,5 @@ def common(svc, rows, n=8):
             else:
                 for i in known:
                     seen[i] = seen.get(i, 0) + 1
-        who = [{"id": i, "name": p.info[i]["name"], "n": k, "has": had.get(i, 0)} for i, k in sorted(seen.items(), key=lambda x: -x[1]) if i in p.info and not p.info[i]["private"]]
+        who = [{"id": i, "name": p.info[i]["name"], "n": k, "has": had.get(i, 0)} for i, k in sorted(seen.items(), key=lambda x: -x[1]) if p.asks(i)]
     return {"tags": [x for _, _, x in sorted(tags, key=lambda x: -x[0])[:n]], "people": who[:n]}

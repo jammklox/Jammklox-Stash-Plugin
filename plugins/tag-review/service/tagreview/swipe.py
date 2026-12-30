@@ -41,7 +41,7 @@ class Swipe:
                 raise ValueError("this tag is switched off")
         else:
             some = [{"tag": t.id} for t in b.on_tags()]
-            who = [{"perf": p} for p, k in s.people.open().items() if k >= 3 and p in s.people.info and not s.people.info[p]["private"]]
+            who = [{"perf": p} for p, k in s.people.open().items() if k >= 3 and s.people.asks(p)]
             # every tag as often as others, but questions about names in between
             ask = [some[i] for i in rng.permutation(len(some))]
             for k, i in enumerate(rng.permutation(len(who))):

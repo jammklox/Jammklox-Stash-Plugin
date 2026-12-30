@@ -197,6 +197,9 @@ img.tgr-media { cursor: zoom-in; }
 .tgr-table th { font-weight: 500; font-size: 0.82rem; color: var(--tgr-dim); position: sticky; top: 0; background: #202b33; }
 .tgr-table th, .tgr-table td { padding: 0.35rem 0.7rem; border-bottom: 1px solid #ffffff14; }
 .tgr-table td:last-child { text-align: right; white-space: nowrap; }
+.tgr-gender { max-width: 34rem; }
+.tgr-gender td:last-child { text-align: right; }
+.tgr-gender input { width: 1.15rem; height: 1.15rem; cursor: pointer; }
 .tgr-look { font-size: 0.85rem; max-width: 34rem; }
 .tgr-look i { color: var(--tgr-dim); }
 
