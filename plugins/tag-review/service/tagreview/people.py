@@ -13,6 +13,7 @@ import json
 import logging
 import os
 import threading
+import time
 from collections import defaultdict
 from concurrent.futures import ThreadPoolExecutor
 
@@ -27,7 +28,7 @@ SLOPE, HALF = 26.0, 0.25     # similarity -> probability before there are answer
 SAME = 0.45                  # two unknown faces this alike are the same person
 REFS = 6                     # references kept per performer
 PART = 8000                  # faces compared at once
-FIELDS = (("fid", np.int64, (), 0), ("row", np.int64, (), 0), ("perf", np.int64, (), 0), ("emb", np.float16, (512,), 0),
+FIELDS = (("fid", np.int64, (), 0), ("row", np.int64, (), 0), ("perf", np.int64, (), 0), ("px", np.float32, (), 0), ("emb", np.float16, (512,), 0),
           ("top", np.int64, (TOP,), 0), ("sim", np.float32, (TOP,), -1),
           ("gid", np.int32, (), -1), ("cluster", np.int32, (), 0))        # number of the unknown person, how often it was seen
 
@@ -63,6 +64,7 @@ class People:
     def __init__(self, store, brain, path=None):
         self.store, self.brain, self.path, self.lock = store, brain, path, threading.RLock()
         self.info = {}                                     # performer id -> {name, aliases, gender, private, used}
+        self._open = (0.0, {})
         self._empty()
 
     def _empty(self):
@@ -74,6 +76,7 @@ class People:
         self.by_row = defaultdict(list)
         self.has = defaultdict(set)                        # row -> performers in Stash
         self.deny = defaultdict(set)                       # performer -> rows ("no, that is not her")
+        self.said = defaultdict(set)                       # performer -> rows ("yes, that is her")
         self.a, self.b = 1.0, 0.0
         self.dirty = False
 
@@ -93,7 +96,7 @@ class People:
     # ---------------------------------------------------------------- loading
     def load(self):
         self.load_names()
-        has, f, ans = (self.store.q(s) for s in ("SELECT row, perf FROM item_perfs", "SELECT id, row, perf, emb FROM faces ORDER BY id",
+        has, f, ans = (self.store.q(s) for s in ("SELECT row, perf FROM item_perfs", "SELECT id, row, perf, emb, px FROM faces ORDER BY id",
                                                  "SELECT row, perf, yes FROM person_answers ORDER BY id"))
         with self.lock:
             old = self._state() if self.F else self._read()
@@ -105,13 +108,14 @@ class People:
                 self._restore(old)
             for r, p, y in ans:
                 (self.deny[p].discard if y else self.deny[p].add)(r)
+                (self.said[p].add if y else self.said[p].discard)(r)
         self.rebuild()
         self.group_unknown()
 
     def load_names(self):
         private = {i for i, v in self.info.items() if v["private"]}
-        self.info = {i: {"name": n, "aliases": [a for a in (al or "").split("\n") if a], "gender": g, "private": bool(pr), "used": u}
-                     for i, n, al, g, pr, u in self.store.q("SELECT id, name, aliases, gender, private, used FROM perfs WHERE gone=0")}
+        self.info = {i: {"name": n, "aliases": [a for a in (al or "").split("\n") if a], "gender": g, "private": bool(pr), "used": u, "img": img or ""}
+                     for i, n, al, g, pr, u, img in self.store.q("SELECT id, name, aliases, gender, private, used, img FROM perfs WHERE gone=0")}
         if private != {i for i, v in self.info.items() if v["private"]}:
             self.dirty = True
 
@@ -176,6 +180,7 @@ class People:
             self.fid[a:], self.row[a:] = [x[0] for x in faces], [x[1] for x in faces]
             self.perf[a:] = [x[2] or 0 for x in faces]
             self.emb[a:] = np.stack([np.frombuffer(x[3], "<f2") for x in faces])
+            self.px[a:] = [x[4] or 0 for x in faces]
             for j, x in enumerate(faces, a):
                 self.by_row[x[1]].append(j)
 
@@ -201,7 +206,7 @@ class People:
                 e = (m["sum"] / np.linalg.norm(m["sum"])).astype("<f2").tobytes()
                 i = self.store.x("INSERT INTO faces (row, t, box, px, seen, emb) VALUES (?, ?, ?, ?, ?, ?)",
                                  (int(row), m["t"], json.dumps(m["box"]), m["px"], m["n"], e))
-                new.append((i, int(row), None, e))
+                new.append((i, int(row), None, e, m["px"]))
         with self.lock:
             a = self.F
             self._grow(new)
@@ -226,7 +231,7 @@ class People:
                     cand[one[r]].append(j)
         refs, keys = {}, {}
         for p in (prof.keys() | own.keys() | cand.keys()) & known:
-            keys[p] = k = (prof.get(p), own.get(p, [])[-REFS:], cand.get(p, [])[:400])
+            keys[p] = k = (prof.get(p), own.get(p, [])[-400:], cand.get(p, [])[:400])
             v = self.refs.get(p) if self.keys.get(p) == k else self._references(E, *k)
             if v is not None:
                 refs[p] = v
@@ -244,6 +249,17 @@ class People:
 
     @staticmethod
     def _references(E, prof, own, cand):
+        if len(own) > REFS:                                             # many are confirmed: a typical one and those that differ most from it
+            X = E[own].astype(np.float32)
+            m = X @ (X.sum(0) / np.linalg.norm(X.sum(0)))
+            take = [int(m.argmax())]
+            while len(take) < REFS:
+                far = (X @ X[take].T).max(1)
+                far[m < SAME] = 9                                       # blurred ones, or a wrong click
+                if far.min() >= 9:
+                    break
+                take.append(int(far.argmin()))
+            own = [own[i] for i in take]
         out = ([np.frombuffer(prof, "<f2").astype(np.float32)] if prof else []) + [E[j].astype(np.float32) for j in own]
         if cand:
             X = E[cand].astype(np.float32)
@@ -356,13 +372,36 @@ class People:
                    if int(ps[i]) in self.info and int(ps[i]) not in self.has.get(row, ()) and row not in self.deny.get(int(ps[i]), ())]
             return lst[skip:skip + n]
 
-    def search(self, text, n=12):
-        """Names and aliases containing the text; best known first."""
-        t = text.strip().lower()
+    def guesses(self, least=0.5):
+        """Whom the AI recognizes where: (row, performer, probability, similarity, what is known), once per item and performer.
+        Known: 0 still open, 1 the user said no, 2 already in Stash."""
         with self.lock:
-            hit = [(not v["name"].lower().startswith(t), -v["used"], v["name"], i) for i, v in self.info.items()
-                   if t in v["name"].lower() or any(t in a.lower() for a in v["aliases"])]
-        return [{"id": i, "name": nm, "used": -u} for _, u, nm, i in sorted(hit)[:n]]
+            p = self.prob(self.sim)[:, 0] if self.F else np.zeros(0)
+            i = np.flatnonzero(p >= least)
+            row, perf, p, sim = self.row[i], self.top[i, 0], p[i], self.sim[i, 0]
+            known = np.array([2 if q in self.has.get(r, ()) else 1 if r in self.deny.get(q, ()) else 0 for r, q in zip(row.tolist(), perf.tolist())], np.uint8)
+        b = self.brain
+        with b.lock:
+            ok = ~b.gone[row] & ~b.skip[row]
+        o = np.flatnonzero(ok)
+        o = o[np.argsort(-p[o], kind="stable")]                       # the surest face counts
+        o = o[np.unique(row[o] * (1 << 32) + perf[o], return_index=True)[1]]
+        return row[o], perf[o], p[o], sim[o], known[o]
+
+    def open(self):
+        """How many items wait for each performer: {id: number}. Kept for half a minute."""
+        if time.time() - self._open[0] > 30:
+            _, perf, _, _, known = self.guesses()
+            self._open = time.time(), dict(zip(*(x.tolist() for x in np.unique(perf[known == 0], return_counts=True))))
+        return self._open[1]
+
+    def search(self, text, n=12, skip=0, waiting=False):
+        """Names and aliases containing the text, best known first; waiting: first those with the most open suggestions."""
+        t, op = text.strip().lower(), self.open() if waiting else {}
+        with self.lock:
+            hit = [(bool(t) and not v["name"].lower().startswith(t), -op.get(i, 0), -v["used"], v["name"], i) for i, v in self.info.items()
+                   if (t in v["name"].lower() or any(t in a.lower() for a in v["aliases"])) and not (waiting and v["private"])]
+        return [{"id": i, "name": nm, "used": -u, "open": -o} for _, o, u, nm, i in sorted(hit)[skip:skip + n]]
 
     def answer(self, row, perf, yes, face=None):
         """Remember a decision (the database entry is made by the caller). Returns the similarity it was based on."""
@@ -375,14 +414,16 @@ class People:
                     top, sim = j, float(s[0]) if len(s) else None
             if yes:
                 self.deny[perf].discard(row)
+                self.said[perf].add(row)
                 self.has[row].add(perf)
                 # the face becomes a reference only if it is clear which face was meant
                 if top is not None and (face is not None or len(idx) == 1 or (sim or 0) >= 0.35):
-                    self.perf[top] = perf
+                    self.perf[top], self.cluster[top] = perf, 0
                     self.store.x("UPDATE faces SET perf=? WHERE id=?", (int(perf), int(self.fid[top])))
                     self.dirty = True
             else:
                 self.deny[perf].add(row)
+                self.said[perf].discard(row)
                 for j in idx:
                     if self.perf[j] == perf:
                         self.perf[j] = 0
@@ -395,6 +436,7 @@ class People:
         with self.store, self.lock:                      # always the database first, so that two threads never block each other
             for r in rows:
                 self.deny[perf].discard(r)
+                self.said[perf].discard(r)
                 if r in added:
                     self.has[r].discard(perf)
                 for j in self.by_row.get(r, ()):
@@ -403,7 +445,55 @@ class People:
                         self.store.x("UPDATE faces SET perf=NULL WHERE id=?", (int(self.fid[j]),))
             self.dirty = True
 
+    def likeness(self, perf, idx):
+        """How likely are these faces this one performer? None: nobody has shown us the face yet."""
+        v = self.refs.get(perf)
+        if v is None:
+            return None
+        return L.sigmoid(self.a * SLOPE * ((self.emb[idx].astype(np.float32) @ v.T).max(1) - HALF) + self.b)
+
+    def doubt(self, perfs=None):
+        """Names that Stash has and nobody has confirmed here: does a face in the picture look like this performer?
+        {performer: (rows, probability)}. Items with fewer faces than names say nothing: she may be turned away."""
+        with self.lock:
+            rows = defaultdict(list)
+            for r, ps in self.has.items():
+                if ps and len(self.by_row.get(r, ())) >= len(ps):
+                    for p in ps if perfs is None else ps & perfs:
+                        if p in self.refs and r not in self.said[p]:
+                            rows[p].append(r)
+            idx = {p: np.array([j for r in rs for j in self.by_row[r]], np.int64) for p, rs in rows.items()}
+        out = {}
+        for p, rs in rows.items():
+            q = self.likeness(p, idx[p])
+            at = np.repeat(np.arange(len(rs)), [len(self.by_row[r]) for r in rs])
+            best = np.zeros(len(rs), np.float32)
+            np.maximum.at(best, at, q)
+            out[p] = np.array(rs, np.int64), best
+        return out
+
     # --------------------------------------------------------- unknown people
+    def _explained(self, ok):
+        """Items whose names do not explain all faces: somebody else is there as well. Returns the faces that are left over."""
+        left = []
+        with self.lock:
+            for r, ps in self.has.items():
+                idx = self.by_row.get(r)
+                if not ps or not idx or len(idx) <= len(ps):
+                    continue
+                free, rest = set(ps), []
+                for j in sorted(idx, key=lambda j: -float(self.sim[j][0])):
+                    who = int(self.perf[j]) if self.perf[j] > 0 else next((int(q) for q, s in zip(self.top[j], self.sim[j]) if int(q) in free and s >= 0.35), None)
+                    if who in free:
+                        free.discard(who)
+                    else:
+                        rest.append(j)
+                if not free:
+                    left += rest
+        out = np.zeros(ok, bool)
+        out[[j for j in left if j < ok]] = True
+        return out
+
     def group_unknown(self):
         """Sort unknown faces by person and count how often each one shows up. Only new faces cost time."""
         with self.lock:
@@ -412,7 +502,7 @@ class People:
                 return
             named = np.zeros(int(self.row.max()) + 1, bool)
             named[[r for r, ps in self.has.items() if ps and r < len(named)]] = True
-            un = (self.perf == 0) & (self.prob(self.sim)[:, 0] < 0.5) & ~named[self.row]
+            un = (self.perf == 0) & (self.prob(self.sim)[:, 0] < 0.5) & (~named[self.row] | self._explained(F))
             new = np.flatnonzero(un & (self.gid < 0))
         for a in range(0, len(new), 1000):
             j = new[a:a + 1000]

@@ -306,12 +306,12 @@ Read-only status page `/stack-hub` for the services around Stash. Stdlib only.
 
 ## 6. Tag Review (`tag-review`)
 
-**What it does:** suggests tags and performers for every picture and scene, learns from the answers, optional descriptions. User docs: [plugins/tag-review/README.md](../plugins/tag-review/README.md). The heavy part is an own service, because it keeps scores for the whole library in memory (a plugin process per call could not).
+**What it does:** suggests tags and performers for every picture and scene, learns from the answers, optional descriptions. On top of that: an inbox for new imports, naming unknown people, scene markers, galleries from loose pictures, a check of old tags, a map of the library, answering by swiping. User docs: [plugins/tag-review/README.md](../plugins/tag-review/README.md). The heavy part is an own service, because it keeps scores for the whole library in memory (a plugin process per call could not).
 
 ```
 browser (route /tag-review) ──POST /api/<name>──► service :9996 (aiohttp, systemd) ──GraphQL──► Stash
                                                    ├─ worker process: SigLIP 2, JoyTag, faces (processor or Vulkan card)
-                                                   └─ llama-server on 127.0.0.1:9995 (only while descriptions are written)
+                                                   └─ llama-server on 127.0.0.1:9995 (only while descriptions are written: by a scan, or for the page and 3 minutes after)
 ```
 
 | File (`service/tagreview/`) | Role |
@@ -324,19 +324,45 @@ browser (route /tag-review) ──POST /api/<name>──► service :9996 (aioht
 | `people.py` | faces: reference = profile picture and confirmed faces; candidates; groups of unknown faces. Compares again only what changed, `people.npz` keeps the result for the next start |
 | `scan.py` | amount, order, time window, "nobody is viewing", crash recovery, resume. Engines: `LookEngine` (worker) and `TextEngine` (descriptions) |
 | `worker.py` | child process. JSON lines in, `<II` lengths + JSON + float16 arrays out. Checks at the start that the card gives the same results as the processor |
-| `describe.py` | prompt with JoyTag's sure labels as notes, starts and stops llama-server |
-| `store.py` | SQLite (`answers`, `not_all`, `actions` for undo, `faces`, `descs` …), `feats.py`: `prints.f16`, 1536 half floats per picture or frame |
+| `describe.py` | prompt with JoyTag's sure labels and the ticked tags as notes, starts and stops llama-server. Page and scan share one process. `present()` removes sentences about what is *not* there ("No nudity is present"): the model writes them however it is asked, and they would spoil the search |
+| `filters.py` | Stash's saved filters: turns the form in which the pages save them into what the server wants, asks Stash for the ids, keeps them as masks over the rows |
+| `stats.py` | all numbers of the Statistics tab in one pass, kept for a minute |
+| `store.py` | SQLite (`answers`, `not_all`, `actions` for undo, `faces`, `descs`, `closeups` …), `feats.py`: `prints.f16`, 1536 half floats per picture or frame |
+| `made.py` | creates markers, galleries, performers and their pictures, and takes them away again |
+| `near.py` | which items look alike: one short fingerprint per item (192 numbers), neighbour search, `Work` = a long calculation with progress |
+
+Since 0.3 every tab has a module of its own. `POST /api/inbox.page` calls `do_page()` in `inbox.py`; `server.MODULES` lists the modules that can be reached like this. All of them take `filter: [keys]` for "Only what matches".
+
+| Tab | Service | Page (`ui/`) |
+|---|---|---|
+| Inbox | `inbox.py` | `inbox.js` |
+| Swipe | `swipe.py` | `swipe.js` |
+| People | `persons.py` (on top of `people.py`) | `people.js` |
+| Markers | `markers.py` | `markers.js`, `player.js` (video player with a lane per tag) |
+| Galleries | `galleries.py`, `grouping.py` (what is one set?) | `galleries.js` |
+| Check | `check.py` | `check.js` |
+| Map | `atlas.py`, `layout.py` (from fingerprints to places) | `map.js` |
+| Statistics | `stats.py` | `stats.js` |
+| all others | `service.py`, `brain.py` | `tag-review.js` |
+
+Stash sends all page files as one script, in the order of the yml. Each part adds a function to `window.TagReviewParts`. `tag-review.js` comes last, calls it with its helpers (`kit`) and gets back `{page, load, hide, key, …}`.
 
 ### Rules that must stay
 
 - **Only `decide()`, `undo()` and `details()` write to Stash**, all on a click. A scan never does.
 - **An action records only what it changed itself** (Stash is asked before every save), so undo never removes an older tag.
+- **What is created is created by `decide(make=…)`**, together with the tags and names of the same click, and is noted piece by piece. Undo takes away exactly that. A marker that was moved, a gallery that got more pictures or a performer that is used elsewhere by now stays.
+- **Undo asks first when the last step was not made in this browser tab.** Otherwise the key U on a freshly opened page silently takes back something from yesterday.
+- **A sync never overwrites a fresher save.** While Stash is being asked, somebody may save something. `Service.wrote` remembers when each item was written, and an answer of Stash that was asked for before that is ignored.
 - **One change per item** (`stash.change()`): tags and names of a picture go to Stash together, because plugins with an `Image.Update.Post` hook start a program per change (0.1 s and more each).
 - **Long saves are jobs** (`start_job()`): "accept the rest", big undos and all descriptions run in parts in the background, `state.job` tells the page how far they are. Every part is complete in itself, so stopping or a crash leaves nothing half done.
 - **In single mode only listed tags count as "no".** With hundreds of tags switched on nobody checks them all.
 - **A save is all or nothing.** What `decide()` is about to write is noted first (`half` in table `meta`). If Stash fails in the middle or the power goes out, the part that arrived is taken back, at the latest at the next sync.
+- **A description is part of its save.** `decide(texts=…)` sends it in the same change as the tags, and one `undo()` takes back all of it. The page says which text it has seen (`was`); if Stash holds another one by now, the tags are saved and the text is not. Undo leaves a text alone that somebody has changed since then.
+- **What a filter matches is asked once** and stays until the user asks again (`Filters.sets`). Otherwise a picture would drop out of "without tags" after its first tag, before the second one was checked. A scan asks again at the start of each phase. A filter that was deleted in Stash is an error, never "everything".
 - **"Not ticked" with several tags goes to `not_all`**, never to `answers`. Other suggestions of a picture are never confirmed on the way. "Accept the rest" (`src='rest'`) never trains.
-- **Items with a "leave out" tag** get no fingerprint, face or description, and performers on them are `private`: no reference, never a candidate.
+- **Items with a "leave out" tag** get no fingerprint, face or description, and performers on them are `private`: no reference, never a candidate. This also holds for items that had been scanned before they got the tag. New lists go through `Persons.visible()`. A map tile is kept under the items it shows, so a tile with a picture that has become private is never used again.
+- **Pictures that the service makes itself** (video frames, map tiles) are refused while Beta Safe's cookie is set, because they would bypass its censoring. The page then shows dots instead.
 - **JoyTag is split** (`models.split_joytag`): the scan stores its last layer (768 numbers), the 5,813 labels are one matrix product away. A new tag needs no new scan.
 
 ### Honest percentages
@@ -349,11 +375,56 @@ People answer the surest pictures first, so the answers are nearly all "yes", an
 
 Checked with 130 simulated tags on real fingerprints: the margin promises 90 %. Before, the truth was inside it in 42 to 79 % of the cases, now in 82 to 98 % (91 % on average, depending on what was answered and which range is shown).
 
+### Saved filters
+
+`convert()` mirrors the criterion classes of Stash's page (`ui/v2.5/src/models/list-filter/criteria`). It reads the type of every condition by introspection, so conditions of a newer Stash work as long as their type is known. It was compared with Stash 0.32.0 itself: 55 very different filters of all kinds of pages were opened in a browser, and the request of Stash's page and the pictures it showed were compared with ours.
+
+Filters for performers, galleries, studios, tags, groups and markers are asked in two steps: first the performers, then the pictures that have them. Stash could do it in one (`performers_filter`), but 0.32 then finds nothing with some conditions, for example a birth year.
+
+### Statistics
+
+- "Right" is `quality()`, the same number as in Batch. "Finds yours" looks only at tags somebody had set without seeing the AI's opinion (`has` without an answer), and at faces that do not serve as references themselves.
+- "Before" and "now" compare the same answers: judged by the first guess (`alone`), and by models that had not seen the answer in question (`seen`, from the cross-validation).
+- Speed is the time between two saves in Batch, breaks of more than 3 minutes left out.
+- The three chart colors (tags, performers, descriptions) were checked for color blindness and contrast on the card's background. Every chart has a table view, and every mark a tooltip that also opens with the keyboard.
+
+### New imports and close looks
+
+`scan.hurry()` puts items in front of everything else: new imports (`rush`), scenes that somebody opens in the Markers tab (`close`), and performers whose picture in Stash is new (`refs`). A running or paused scan takes them first. Without a scan they get a short run of their own (`_errand()`). After a close look the models stay loaded for 2 minutes, because the next one usually follows. While a run is being put away, `hurry()` cannot start another one, so every run checks at its very end whether something came in (`_again()`).
+
+- The sync runs every minute while somebody uses Stash, otherwise every 10 minutes. Then new items are scanned at once, at most 3,000 per sync.
+- New is what was created in Stash after `settings.inbox_from`. The very first start of the service sets it to "now", and "Empty the inbox" moves it forward. As long as it is not set, nothing is new.
+- A close look takes a frame every 2 seconds, at most 240 per scene. That is 0.1 to 0.7 MB, and the last 400 scenes are kept. With a graphics card from 2015, 240 frames of a 36-minute scene take just under a minute. The next scene in the queue is looked at in advance.
+
+### Map
+
+`layout.py` needs only numpy: t-SNE with stronger attraction (Böhm, Berens, Kobak 2022), where the repulsion goes through a density grid and FFT (Linderman et al. 2019). Then every item gets a cell of its own (`cells()`), so nothing overlaps and a tile of 8 × 8 pictures can be made ahead.
+
+- 260,000 items take about 2 minutes and 600 MB, also on a four-core processor from 2014: 12 s for the neighbours, 107 s for the places, 6 s for the cells. It runs in an executor of its own, `long()`.
+- With real galleries, 78 % of the ten nearest cells are from the same gallery.
+- Only SigLIP's half of the fingerprint is used. Of the ten most similar pictures, 79 % are from the same gallery. JoyTag's half finds 46 %, both together 72 to 77 %.
+- New items get a place next to the most similar one, up to 15 % of the map. After that the page offers a new map.
+- The page gets the places once (`atlas.map`, 4 bytes per item) and then one byte per item for the color or the filter (`atlas.paint`). The whole map is one canvas: dots from afar, tiles from 28 pixels per cell on.
+- "Arrange only these" makes a map of its own for a filter. The last four are kept.
+
+### Galleries from loose pictures
+
+By looks alone a set cannot be found in a large library: among 200,000 others some always look as similar as the next picture of the same shoot. What was taken together was mostly saved together, though. So `grouping.py` compares every picture with its 40 neighbours in the folder, by number and by name, and two groups only become one if they are alike on average and don't show two different faces.
+
+Measured with 5,194 pictures of 304 real galleries, lined up as if they were in one folder: 96 % of the proposed sets are entirely from one gallery, and on average 88 % of a gallery are in one set. In small libraries everything looks more alike. `lift()` measures that and raises the limits.
+
+### The page
+
+- **`hide()` is called on every redraw**, not only when the tab changes. Never stop a timer there that waits for news.
+- **Room on the screen:** up to 576 px width, Stash moves its menu bar to the bottom. `place()` measures it and sets `--top` and `--bottom`. Everything that sticks to an edge uses these two.
+- **Colors:** orange is what Stash has, blue what the AI thinks. This holds in every tab.
+- **Swipes** are sent in the background. What has not been sent yet survives a reload (`localStorage`). Several swipes in a row are one step in the history.
+
 ### Speed: nobody waits
 
-Measured with 260,000 items and 250,000 faces: a page takes 10 to 40 ms, also while the AI is learning. That only works because of three rules:
+Measured with 260,000 items and 250,000 faces: a page takes 10 to 40 ms, also while the AI is learning. The statistics take 0.3 s for 120 tags, a filter 2 ms once Stash has answered (Stash itself: 1.7 s for 177,000 ids). That only works because of three rules:
 
-- **Three executors** in `service.py`: `fast()` for pages, `slow()` for learning and scan results (one thread), `write()` for decisions (one thread). Never send a decision through `slow()`, it would wait until the learning is done.
+- **Four executors** in `service.py`: `fast()` for pages, `slow()` for learning and scan results (one thread), `write()` for decisions (one thread), `long()` for the map and the sets (one thread). Never send a decision through `slow()`, it would wait until the learning is done.
 - **Calculate outside the lock**, take it only to swap in the result. A loop that takes the lock again and again starves the pages just as badly (measured: 24 s).
 - **Lock order: `store` before `brain` or `people`**, never the other way round, or two threads block each other for good.
 
@@ -366,4 +437,5 @@ If the worker dies, everything that was in work is tried again one by one. An it
 - `journalctl -u tag-review -f`; `curl -H "ApiKey: …" localhost:9996/api/state`.
 - Data in `/var/lib/tag-review`. Deleting `prints.f16` and `tag-review.db` starts from zero (the answers are gone too).
 - `TAG_REVIEW_BIND=127.0.0.1 TAG_REVIEW_DATA=… sh service/run.sh` runs it without systemd.
-- Tests: `tests/test_tag_review.py` (rules, learning, names, login check, broken saves, undo, sync, scan, long saves, all with a simulated Stash and scanner; needs numpy, aiohttp and onnxruntime, takes 12 s).
+- `TAG_REVIEW_LLAMA=…` points to another folder with a `llama-server`, for example one that always gives the same answer.
+- Tests: `tests/test_tag_review.py` (rules, learning, names, login check, broken saves, undo, descriptions, saved filters, statistics, sync, scan, long saves, and every tab of 0.3, all with a simulated Stash and scanner; needs numpy, aiohttp, Pillow and onnxruntime, takes about 12 s).

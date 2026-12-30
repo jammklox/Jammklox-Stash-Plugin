@@ -22,7 +22,7 @@ FULL = 60000                 # 100 %
 STACK = 0.95                 # pictures of one folder more alike than this form a stack
 SAMPLE = 4000                # random fingerprints that stand for "a typical picture"
 STEPS = (150, 1000, 5000, 25000, 100000)     # library sizes at which that sample is drawn again
-MOST = 60                               # tags listed for one picture in single mode
+LEAST, MOST = 4, 60                     # tags listed for one picture in single mode: from this percentage on, and how many
 BASE_TEXTS = ("a photo of a woman", "a photo of a person", "a photo")
 NUDE = ("FEMALE_GENITALIA_EXPOSED", "MALE_GENITALIA_EXPOSED", "FEMALE_BREAST_EXPOSED", "BUTTOCKS_EXPOSED", "ANUS_EXPOSED",
         "FEET_EXPOSED", "FEET_COVERED", "ARMPITS_EXPOSED", "BELLY_EXPOSED", "FACE_FEMALE", "FACE_MALE")
@@ -43,6 +43,7 @@ class Tag:
         self.model, self.stats = L.default_model(), None      # stats: mean and spread of the text score
         self.raw, self.c0 = None, None                        # for raw fingerprints: learned weights, then the directions that tell how unsure it is
         self.seen = (np.zeros(0), np.zeros(0), np.zeros(0, int))   # answered items: honest probability, answer, folder
+        self.alone = np.zeros(0)                              # the same items: what the AI thought before it had any answer
         self.P = self.ans = self.has = None                   # per item; only for tags that are switched on
         self.new = 0                                          # answers since the last training
 
@@ -150,10 +151,10 @@ class Brain:
         if "cov" in z:
             t.model = dict(L.default_model(), **{k: float(z[k]) for k in ("a", "b", "A", "B")}, n=int(z["n"]), yes=int(z["yes"]), u=z["u"], cov=z["cov"].tolist())
             t.raw, t.c0 = (z["raw"], z["c0"]) if len(z["raw"]) else (None, None)
-            t.seen = z["oof"], z["y"], z["g"]
+            t.seen, t.alone = (z["oof"], z["y"], z["g"]), z["alone"] if "alone" in z else np.zeros(0)
             t.stats = tuple(z["stats"]) if len(z["stats"]) else None
         have = self.store.one("SELECT COUNT(DISTINCT row) FROM answers WHERE tag=? AND rep=1", (t.id,))[0]
-        t.new = abs(have - t.model["n"])
+        t.new = abs(have - t.model["n"]) if len(t.alone) == t.model["n"] else have       # learned by version 0.1: once more
 
     def text_vector(self, text):
         """SigLIP vector of a sentence minus "just a photo of somebody", cached in the database."""
@@ -380,7 +381,7 @@ class Brain:
             rows = [(r, y) for r, y in rows if self.fc[r] > 0]
         if not rows:
             with self.lock:
-                t.model, t.raw, t.c0, t.seen = L.default_model(), None, None, (np.zeros(0), np.zeros(0), np.zeros(0, int))
+                t.model, t.raw, t.c0, t.seen, t.alone = L.default_model(), None, None, (np.zeros(0), np.zeros(0), np.zeros(0, int)), np.zeros(0)
         else:
             r, y = np.array([x[0] for x in rows]), np.array([x[1] for x in rows], float)
             X, prior = self._best_frames(t, r)
@@ -397,11 +398,12 @@ class Brain:
                 c0 = (np.concatenate([[0], m["u"][1]]) - mu @ raw).astype(np.float32)
                 m["u"] = np.stack([m["u"][0], 0 * m["u"][1]])
             with self.lock:
-                t.model, t.raw, t.c0, t.seen = m, raw, c0, (oof, y, g)
+                t.model, t.raw, t.c0, t.seen, t.alone = m, raw, c0, (oof, y, g), L.apply(L.default_model(), prior)
         b, m, none = io.BytesIO(), t.model, np.zeros(0)
         np.savez(b, raw=none if t.raw is None else t.raw, c0=none if t.raw is None else t.c0, u=none if m["u"] is None else m["u"], cov=np.array(m["cov"]),
-                 oof=t.seen[0], y=t.seen[1], g=t.seen[2], stats=np.array(t.stats or ()), **{k: m[k] for k in ("a", "b", "A", "B", "n", "yes")})
+                 oof=t.seen[0], y=t.seen[1], g=t.seen[2], alone=t.alone, stats=np.array(t.stats or ()), **{k: m[k] for k in ("a", "b", "A", "B", "n", "yes")})
         self.store.x("INSERT OR REPLACE INTO tag_models VALUES (?, ?)", (t.id, b.getvalue()))
+
     def quality(self, t, p):
         """How right is the AI about these open items (p = their probabilities, 0..1)?
         Returns {right, margin, n}: percent, 90 % margin in points, answers behind it."""
@@ -454,15 +456,17 @@ class Brain:
         if self.bg is None and self._sample(force=True):
             self.train(self.on_tags())
 
-    def restack(self, folders=None):
-        """Group near-identical pictures of one folder. The first one leads."""
+    def restack(self, folders=None, rows=None):
+        """Group near-identical pictures of one folder. The first one leads. rows: only these are new, so only the parts with them are compared."""
         with self.lock:
             n = self.n
             ok = np.flatnonzero((self.fc[:n] > 0) & (self.kind[:n] == 0) & ~self.gone[:n])
             fo, ids = self.folder[ok].copy(), self.id[ok].copy()
         order = np.lexsort((ids, fo))
         ok, fo = ok[order], fo[order]
-        new = np.arange(n, dtype=np.int32)
+        new, fresh = np.arange(n, dtype=np.int32), np.full(n, rows is None)
+        if rows is not None:
+            fresh[rows] = True
         cut = np.flatnonzero(np.diff(fo)) + 1
         for part in np.split(ok, cut):
             if folders is not None and len(part) and int(self.folder[part[0]]) not in folders:
@@ -470,6 +474,9 @@ class Brain:
                 continue
             for i in range(0, len(part), 1500):
                 p = part[i:i + 1500]
+                if not fresh[p].any():
+                    new[p] = self.stack[p]
+                    continue
                 if len(p) < 2:
                     continue
                 X = self.feats.rows(self.fs[p])[:, :SIG]
@@ -505,13 +512,24 @@ class Brain:
                 no[[r for r in rows if r < n]] = True
         return like, todo, no
 
-    def candidates(self, tids, perf=None, pp=None, kind=None):
+    @staticmethod
+    def both(m, only):
+        """m, but only where the saved filters match as well. What was added after Stash had been asked does not."""
+        if only is not None:
+            k = min(len(m), len(only))
+            m[:k] &= only[:k]
+            m[k:] = False
+        return m
+
+    def candidates(self, tids, perf=None, pp=None, kind=None, only=None):
         """All open items for a choice: (rows, likelihood)."""
+        if any(i not in self.tags for i in tids):          # never just leave it out: that would choose far more pictures
+            raise ValueError("one of the chosen tags is switched off, please choose again")
         tags = [self.tags[i] for i in tids]
         with self.lock:
             n = self.n
             like, todo, no = self._choice(tags, perf, pp)
-            m = (self.fc[:n] > 0) & ~self.gone[:n] & ~self.skip[:n] & todo & ~no
+            m = self.both((self.fc[:n] > 0) & ~self.gone[:n] & ~self.skip[:n] & todo & ~no, only)
             if kind in (0, 1):
                 m &= self.kind[:n] == kind
             if perf is not None:
@@ -519,17 +537,30 @@ class Brain:
             rows = np.flatnonzero(m)
             return rows, like[rows]
 
-    def batch(self, tids, perf=None, pp=None, kind=None, lo=60, hi=100, sort="sure", n=60, stacks=True, seed=0):
-        """One page: stacks of items where all chosen tags (and the performer) seem to fit."""
-        t0 = time.time()
-        rows, like = self.candidates(tids, perf, pp, kind)
+    def old(self, tid, only=None):
+        """Items that had this tag already and nobody has confirmed it here: (rows, what the AI thinks of it)."""
+        t = self.tags.get(tid)
+        if t is None or t.P is None:
+            raise ValueError("this tag is switched off, so the AI has no opinion about it")
+        with self.lock:
+            n = self.n
+            rows = np.flatnonzero(self.both((self.fc[:n] > 0) & ~self.gone[:n] & ~self.skip[:n] & t.has[:n] & (t.ans[:n] == 0), only))
+            return rows, t.P[rows]
+
+    def batch(self, tids, perf=None, pp=None, kind=None, lo=60, hi=100, sort="sure", n=60, stacks=True, seed=0, only=None, pool=None):
+        """One page: stacks of items where all chosen tags (and the performer) seem to fit. pool: (rows, likelihood) of items to check instead."""
+        t0, old = time.time(), pool is not None
+        rows, like = pool if old else self.candidates(tids, perf, pp, kind, only)
+        if old and kind in (0, 1):
+            m = self.kind[rows] == kind
+            rows, like = rows[m], like[m]
         hist = np.bincount(np.minimum(like // (FULL // 20), 19), minlength=20) if len(rows) else np.zeros(20, int)
         m = (like >= lo * 600 - 300) & (like <= hi * 600 + 300)
         rows, like = rows[m], like[m].astype(np.int64)
         with self.lock:
-            acc = {i: self.quality(self.tags[i], self._open(self.tags[i], rows)) for i in tids}
+            acc = {} if old else {i: self.quality(self.tags[i], self._open(self.tags[i], rows)) for i in tids}
             st = self.stack[rows] if stacks else rows
-            key = {"sure": lambda: -like, "unsure": lambda: np.abs(like - FULL // 2), "new": lambda: -self.created[rows],
+            key = {"sure": lambda: -like, "doubt": lambda: like, "unsure": lambda: np.abs(like - FULL // 2), "new": lambda: -self.created[rows],
                    "views": lambda: -self.views[rows].astype(np.int64), "random": lambda: np.random.default_rng(seed).permutation(len(rows)),
                    "stack": lambda: -np.bincount(st, minlength=self.n)[st] if len(st) else st}.get(sort, lambda: -like)()
             o = np.lexsort((-self.id[rows], -like, key)) if sort != "sure" else np.lexsort((-self.id[rows], key))
@@ -542,8 +573,8 @@ class Brain:
             for i in np.flatnonzero(np.isin(st, list(lead))) if len(first) else []:
                 groups[lead[int(st[i])]].append(int(rows[i]))
             tags = [self.tags[i] for i in tids]
-            items = [{"row": g[0], "more": g[1:], "p": {t.id: 100.0 if t.has[g[0]] or t.ans[g[0]] > 0 else pct(t.P[g[0]]) for t in tags},
-                      "have": [t.id for t in tags if t.has[g[0]] or t.ans[g[0]] > 0], "like": pct(int(like[i])), **self.item(g[0])}
+            items = [{"row": g[0], "more": g[1:], "p": {t.id: 100.0 if not old and (t.has[g[0]] or t.ans[g[0]] > 0) else pct(t.P[g[0]]) for t in tags},
+                      "have": [t.id for t in tags if not old and (t.has[g[0]] or t.ans[g[0]] > 0)], "like": pct(int(like[i])), **self.item(g[0])}
                      for g, i in zip(groups, first)]
         return {"items": items, "stacks": total, "count": int(len(rows)), "open": int(hist.sum()), "hist": hist.tolist(),
                 "acc": acc, "ms": round(1000 * (time.time() - t0), 1)}
@@ -556,9 +587,9 @@ class Brain:
     def item(self, r):
         return {"kind": int(self.kind[r]), "id": int(self.id[r]), "w": int(self.w[r]), "h": int(self.h[r]), "dur": round(float(self.dur[r]), 1)}
 
-    def rest(self, tids, perf, pp, kind, lo, hi):
+    def rest(self, tids, perf, pp, kind, lo, hi, only=None):
         """What "accept the rest" would do: rows and an honest estimate of the mistakes."""
-        rows, like = self.candidates(tids, perf, pp, kind)
+        rows, like = self.candidates(tids, perf, pp, kind, only)
         m = (like >= lo * 600 - 300) & (like <= hi * 600 + 300)
         rows = rows[m]
         wrong, most, n = 0.0, 0.0, []
@@ -596,9 +627,7 @@ class Brain:
             m = (self.fc[:n] > 0) & ~self.gone[:n] & ~self.skip[:n] & ~self.solo[:n]
             if kind in (0, 1):
                 m &= self.kind[:n] == kind
-            if only is not None:
-                m &= only[:n]
-            rows = np.flatnonzero(m)
+            rows = np.flatnonzero(self.both(m, only))
             size = np.bincount(self.stack[rows], minlength=n)[self.stack[rows]].astype(np.float32) if len(rows) else np.zeros(0)
             v = np.zeros(len(rows), np.float32)
             if order in ("gain", "unsure", "quick", "rare"):
@@ -634,8 +663,9 @@ class Brain:
         self._queue[key] = (self.version, time.time(), o)
         return o
 
-    def single(self, row, least=4):
-        """All open tags of one item, likeliest first, with margins; for scenes with the moment that shows it best."""
+    def single(self, row, most=0):
+        """The open tags of one item, likeliest first, with margins; for scenes with the moment that shows it best.
+        most: how many. 0: all that are not quite unlikely."""
         with self.lock:
             tags = [t for t in self.on_tags()]
             p, known = {t.id: t.P[row] / FULL for t in tags}, {t.id: t.seen for t in tags}
@@ -643,9 +673,9 @@ class Brain:
             deny = {t.id for t in tags if t.ans[row] < 0 and not t.has[row]}
         lst = sorted((t for t in tags if t.id not in have | deny), key=lambda t: -p[t.id])
         at = self.moments(row, lst) if self.kind[row] == 1 and lst else {}
-        likely = [t for t in lst if 100 * p[t.id] >= least or t.model["n"] < 0]
+        likely = lst[:most] if most else [t for t in lst if 100 * p[t.id] >= LEAST][:MOST]
         out = [{"id": t.id, "name": t.name, "p": round(100 * p[t.id], 1), "m": L.margin_at(p[t.id], *known[t.id]), "n": t.model["n"],
-                "at": at.get(t.id)} for t in likely[:MOST]]
+                "at": at.get(t.id)} for t in likely]
         return {"tags": out, "low": len(lst) - len(out)}
 
     def moments(self, row, tags):

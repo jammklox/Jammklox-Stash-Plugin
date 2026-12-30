@@ -49,13 +49,19 @@ CREATE TABLE IF NOT EXISTS not_all (          -- "not all of these": says nothin
     id INTEGER PRIMARY KEY, act INTEGER NOT NULL, row INTEGER NOT NULL, keys TEXT NOT NULL
 );
 CREATE TABLE IF NOT EXISTS seen (row INTEGER PRIMARY KEY, act INTEGER NOT NULL);    -- done in single mode, even if nothing was ticked
+CREATE TABLE IF NOT EXISTS done (              -- dealt with in one of the tabs, so it does not come up there again
+    what TEXT NOT NULL, row INTEGER NOT NULL, act INTEGER NOT NULL, PRIMARY KEY (what, row)      -- what: inbox, markers, sets
+) WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS done_act ON done (act);
+CREATE TABLE IF NOT EXISTS samples (row INTEGER PRIMARY KEY, at TEXT NOT NULL);    -- a scene: every moment that was looked at and which kept frame it looks like
+CREATE TABLE IF NOT EXISTS closeups (row INTEGER PRIMARY KEY, ts REAL NOT NULL, at TEXT NOT NULL, x BLOB NOT NULL);     -- the same from a close look, with its fingerprints
 CREATE TABLE IF NOT EXISTS actions (
     id INTEGER PRIMARY KEY, ts REAL NOT NULL, src TEXT NOT NULL, label TEXT, changes TEXT NOT NULL, undone REAL
 );
 CREATE TABLE IF NOT EXISTS tag_models (tag INTEGER PRIMARY KEY, data BLOB NOT NULL);
 CREATE TABLE IF NOT EXISTS texts (text TEXT PRIMARY KEY, vec BLOB NOT NULL);
 CREATE TABLE IF NOT EXISTS descs (row INTEGER PRIMARY KEY, text TEXT NOT NULL, model TEXT, ts REAL, written INTEGER NOT NULL DEFAULT 0);
-CREATE INDEX IF NOT EXISTS descs_w ON descs (written);     -- 0 not in Stash, 1 in Stash's details field, 2 the user has another text there
+CREATE INDEX IF NOT EXISTS descs_w ON descs (written);     -- 0 not in Stash, 1 in Stash's details field, 2 another text is there (or ours below it), 3 the user does not want it
 CREATE VIRTUAL TABLE IF NOT EXISTS descs_fts USING fts5 (text, content='', contentless_delete=1, tokenize='porter unicode61');
 CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT);
 """
@@ -117,8 +123,10 @@ class Store:
         """A new step in the history, or more of an earlier one (act). Returns its number."""
         if act is not None:
             old = json.loads(self.one("SELECT changes FROM actions WHERE id=?", (act,))[0])
-            for k, lst in changes.items():
-                for c in lst:
+            for k in ("text", "made"):
+                old[k] = old.get(k, []) + changes.get(k, [])
+            for k in ("add", "del"):
+                for c in changes[k]:
                     same = next((o for o in old[k] if (o["kind"], o["field"], o["value"]) == (c["kind"], c["field"], c["value"])), None)
                     if same:
                         same["ids"] += c["ids"]
