@@ -37,6 +37,14 @@ def test_never_suggested():
         assert not recipes.why_never(name), name
 
 
+def test_what_can_be_allowed():
+    for name in ("Candid", "my candid", "Amateur", "4K", "Softcore"):
+        assert recipes.why_never(name) in ("who", "work") and recipes.can_allow(name), name
+    for name in ("Teen", "Asian", "Wife", "Girlfriend", "Trans", "Teen Candid", "candid 18 years old", "Young Amateur"):
+        assert recipes.why_never(name) == "locked" and not recipes.can_allow(name), name
+    assert not recipes.can_allow("Candid", ["schoolgirl"]) and recipes.can_allow("Candid", ["street photo"])
+
+
 def test_recipes_about_minors_are_refused():
     vocab = {n: i for i, n in enumerate(["bikini", "loli", "child", "school_uniform"])}
     for bad in ({"text": "a photo of a teenage girl"}, {"text": "a child"}, {"labels": ["loli"]}, {"labels": ["child"]}):
@@ -614,6 +622,59 @@ def test_what_performers_look_like():
         asyncio.run(go(d))
 
 
+def test_allow_a_blocked_tag():
+    from tagreview.server import Server
+
+    async def go(d):
+        _models(d, np.random.default_rng(0))
+        S = FakeStash(12)
+        names = {1: ("Bikini", []), 3: ("Candid", []), 4: ("Teen", []), 5: ("Amateur", ["schoolgirl"])}
+
+        async def tags():
+            return [(i, n, al, 0) for i, (n, al) in names.items()]
+        S.tags = tags
+        s = _service(d, S)
+        s.brain.text = types.SimpleNamespace(encode=lambda t: np.ones((len(t), 768), np.float32))
+        await s.sync()
+        server = Server(s)
+
+        def line(i, x=None):
+            return next(t for t in (x or s).brain.table() if t["id"] == i)
+
+        async def refused(q):
+            try:
+                await server.do_tag(q, None)
+            except ValueError:
+                return True
+        assert line(3)["never"] == "who" and line(3)["can_allow"] and not line(3)["allowed"]
+        assert not line(4)["can_allow"] and not line(5)["can_allow"] and not line(1)["can_allow"]
+        assert await refused({"id": 3, "on": True}) and await refused({"id": 4, "allow": True}) and await refused({"id": 5, "allow": True})
+        await server.do_tag({"ids": [1, 3, 4], "on": True}, None)
+        assert line(1)["on"] and not line(3)["on"] and not line(4)["on"]           # "Switch on all" skips them
+
+        r = await server.do_tag({"id": 3, "allow": True}, None)
+        assert r == {"id": 3, "on": False, "never": ""} and line(3)["allowed"]     # allowed is not switched on
+        await server.do_tag({"id": 3, "on": True}, None)
+        assert line(3)["on"] and s.brain.tags[3].P is not None
+        await s.decide("batch", _votes([0, 1], 3))
+        await s.sync()
+        again = _service(d, S)
+        assert line(3, again)["on"] and line(3, again)["allowed"] and again.brain.tags[3].ans[0] == 1
+
+        await server.do_tag({"id": 3, "allow": False}, None)
+        assert not line(3)["on"] and line(3)["never"] == "who" and s.settings["allowed"] == []
+        assert s.store.one("SELECT COUNT(*) FROM answers WHERE tag=3")[0] == 2       # the answers stay
+
+        await server.do_tag({"id": 3, "allow": True}, None)
+        await server.do_tag({"id": 3, "on": True}, None)
+        names[3] = ("Teen Candid", [])
+        await s.sync()
+        assert line(3)["never"] == "locked" and not line(3)["on"] and not line(3)["allowed"]
+        assert s.store.one("SELECT on_ FROM tags WHERE id=3")[0] == 0 and line(1)["on"]
+    with tempfile.TemporaryDirectory() as d:
+        asyncio.run(go(d))
+
+
 def test_genders_not_asked_about_and_not_shown():
     from tagreview.server import Server
 
@@ -1064,6 +1125,7 @@ def test_swipe():
         st.db.close()
         S = FakeStash(N)
         s = _service(d, S)
+        s.brain.allowed.add(3)                                              # FakeStash calls it "Candid"
         await s.sync()
         b, W = s.brain, s.swipe
         r = await W.do_cards({"n": 30}, None)

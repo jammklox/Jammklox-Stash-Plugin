@@ -39,7 +39,7 @@ def pct(p):
 class Tag:
     def __init__(self, tid, name, aliases, used, on, recipe, own):
         self.id, self.name, self.aliases, self.used, self.on, self.recipe, self.own = tid, name, aliases, used, on, recipe, own
-        self.never = recipes.why_never(name, aliases)
+        self.never = ""                                       # why it is not suggested, see Brain.judge()
         self.model, self.stats = L.default_model(), None      # stats: mean and spread of the text score
         self.raw, self.c0 = None, None                        # for raw fingerprints: learned weights, then the directions that tell how unsure it is
         self.seen = (np.zeros(0), np.zeros(0), np.zeros(0, int))   # answered items: honest probability, answer, folder
@@ -56,6 +56,7 @@ class Brain:
         self.rowof = {}                       # (kind, id) -> row
         self.folders = {}                     # path -> number
         self.tags = {}
+        self.allowed = set()                  # tags the user has allowed although recipes.why_never() blocks them
         self.not_all = defaultdict(set)       # frozenset of keys -> rows
         self.nude = None                      # items x NUDE, 255 = not known
         self.names, self.HW, self.hb = models.labels(model_dir)
@@ -121,6 +122,7 @@ class Brain:
                 self.not_all[frozenset(keys.split())].add(r)
             for tid, name, al, used, on, rec, own in self.store.q("SELECT id, name, aliases, used, on_, recipe, own FROM tags WHERE gone=0"):
                 self.tags[tid] = Tag(tid, name, [a for a in (al or "").split("\n") if a], used, bool(on), _load(rec), bool(own))
+                self.judge(self.tags[tid])
             try:
                 st = np.load(self.dir + "/../stacks.npy")
                 m = min(len(st), self.n)
@@ -168,6 +170,20 @@ class Brain:
         v = self.text.encode([text])[0] - self._base
         self.store.x("INSERT OR REPLACE INTO texts VALUES (?, ?)", (text, v.astype(np.float32).tobytes()))
         return v
+
+    def judge(self, t):
+        """May this tag be suggested? Again after every new name: a word that is locked beats what the user has allowed."""
+        t.never = "" if t.id in self.allowed and recipes.can_allow(t.name, t.aliases) else recipes.why_never(t.name, t.aliases)
+
+    def allow(self, tid, yes):
+        """Allow a blocked tag, or block it again. The answers stay."""
+        t = self.tags[tid]
+        if yes and not recipes.can_allow(t.name, t.aliases):
+            raise ValueError("This tag cannot be allowed.")
+        (self.allowed.add if yes else self.allowed.discard)(tid)
+        self.judge(t)
+        if t.never and t.on:
+            self.set_tags([tid], False)
 
     def set_tag(self, tid, on=None, recipe=None):
         """Switch a tag on or off, or change what it looks for. Slow part of the work, call it in a thread."""
@@ -718,6 +734,8 @@ class Brain:
                 if t.recipe is None and not t.never:
                     t.recipe = recipes.auto(t.name, t.aliases, self.vocab)
                 d["recipe"] = t.recipe
+                d["allowed"] = t.id in self.allowed and not t.never
+                d["can_allow"] = bool(t.never) and recipes.can_allow(t.name, t.aliases)
                 if t.P is not None:
                     op = vis & (t.ans[:n] == 0) & ~t.has[:n]
                     op &= t.P[:n] >= 45000

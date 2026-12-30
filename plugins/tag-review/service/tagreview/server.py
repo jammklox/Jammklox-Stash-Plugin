@@ -310,6 +310,9 @@ class Server:
                 raise ValueError("still working on the tags")
             return {"changed": await self.svc.switch([i for i in ints(q["ids"]) if i in b.tags], bool(q.get("on")))}
         tid = int(q["id"])
+        if "allow" in q:
+            await self.svc.allow(tid, bool(q["allow"]))
+            return {"id": tid, "on": b.tags[tid].on, "never": b.tags[tid].never}
         await self.svc.slow(b.set_tag, tid, q.get("on"), q.get("recipe"))
         t = b.tags[tid]
         return {"id": tid, "on": t.on, "recipe": t.recipe, "own": t.own}
