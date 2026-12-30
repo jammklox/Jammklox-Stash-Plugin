@@ -74,6 +74,7 @@ class Describer:
     def __init__(self, cfg, http):
         self.cfg, self.http, self.proc = cfg, http, None
         self.scan, self.until, self.gate = False, 0.0, asyncio.Lock()      # who needs it: a scan; the page, until then
+        self.asked = 0                                                     # texts somebody is waiting for right now
         self.exe = os.path.join(cfg.llama, "llama-server")
         self.model, self.mm = (os.path.join(cfg.model_dir, f) for f in ("describe.gguf", "describe-mm.gguf"))
 

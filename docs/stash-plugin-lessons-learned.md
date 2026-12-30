@@ -38,6 +38,8 @@ Notes from building the plugins in this repo against **Stash v0.32**. Where a no
 - **`per_page: -1` gets slow with the square of the result.** All ids of 177,000 pictures took 9.3 s in one go, but 1.7 s in pages of 10,000 sorted by `id`, three at a time.
 - **`performers_filter` inside an image filter finds nothing with some conditions**, for example `birth_year`, although the same condition works in `findPerformers`. Ask for the performers first, then for `performers: {modifier: INCLUDES, value: […ids]}`.
 
+- **`is_missing: "galleries"`** finds pictures without a gallery, `has_markers: "true"` scenes with markers (a string, not a boolean).
+
 ## Images, galleries and deleting (verified v0.32)
 
 - **Folder- and zip-based galleries can't be changed.** `imageUpdate(gallery_ids: …)` fails for the whole mutation with "cannot change contents of folder-based gallery". Only add images to galleries that have neither `folder` nor `files`.
@@ -50,6 +52,17 @@ Notes from building the plugins in this repo against **Stash v0.32**. Where a no
   - `VideoFile`s of image clips carry *video* phashes, which can't be compared with image phashes.
   - The generate task's `GenerateMetadataInput.imagePhashes` only fills in missing hashes unless `overwrite` is set.
 - **`runPluginTask(plugin_id, task_name, args_map)`** applies the task's `defaultArgs` and merges `args_map` over them. The returned job id can be followed with `findJob(input: {id})` (`READY` while it waits in the queue).
+
+- **`performerUpdate(input: {id, image: null})`** takes the picture away again. `image` also accepts a `data:image/jpeg;base64,…` address.
+
+## Scenes, markers and video (verified v0.32)
+
+- **Markers:** `sceneMarkerCreate(input: {title!, seconds!, end_seconds, scene_id!, primary_tag_id!, tag_ids})`. The title may be empty, the page then shows the tag. Stash also accepts a marker behind the end of the video, so check that yourself.
+- **The small preview clips of new markers** only appear after *Generate → Marker Previews*.
+- **What a browser can play** is in `findScene { sceneStreams { url mime_type label } }`. *Direct stream* is the file itself. It is missing if a browser cannot play the sound of the file. All others are converted while you watch.
+- **Converted streams start at 0.** To seek, load `/scene/{id}/stream.mp4?start=<seconds>` again and add this offset to `currentTime` yourself.
+- **Pictures for the timeline:** `/scene/{id}/vtt/thumbs` lists lines like `name#xywh=x,y,w,h`, and `/scene/{id}/vtt/sprite` is the picture they are cut from. The name in the list is not an address you can use.
+- **Without a file hash all scenes share one sprite.** This happens in a test Stash if the scan was made without hashes.
 
 ## UI plugins (`window.PluginApi`, React 18)
 
@@ -75,6 +88,10 @@ Notes from building the plugins in this repo against **Stash v0.32**. Where a no
   - The service has to answer with CORS headers for exactly this origin (`Access-Control-Allow-Credentials: true` doesn't work with `*`). Accept only the same host name, and only `application/json` in POSTs, so that other websites can't trigger anything.
   - Refuse public addresses (also in `X-Forwarded-For`) while Stash has no login. Stash does that itself, but to Stash every request of the service looks local.
 - **No iframes:** Stash's content security policy has `child-src 'none'`, so a page (or a test) cannot show another Stash page inside itself.
+- **On phones (up to 576 px) Stash's menu bar is at the bottom.** It is `position: fixed`, and the body gets `padding-bottom` instead of `padding-top`. Everything of yours that sticks to the lower edge disappears behind it. Read the padding of `body` instead of assuming a number, also after a resize.
+- **The window scrolls, not your container.** Stash's pages have no scrolling area of their own.
+- **Open an overlay on `click`, not on `pointerup`.** On a phone the browser sends its `click` after that, and it hits whatever is there by then: your new overlay, which closes again at once.
+- **All icons of Font Awesome** (the free solid ones) are in `PluginApi.libraries.FontAwesomeSolid`, so a plugin needs no pictures of its own.
 - **There is no patchable `Lightbox` component.** Covering every image surface by patching is whack-a-mole. Beta Safe solves this with a proxy instead.
 - **Stash builds absolute media URLs from the request's `Host` header**, e.g. `paths.thumbnail = http://<host>/image/1/thumbnail?t=…`. A proxy must forward `Host` unchanged, and then all media URLs come back through the proxy (verified).
 - **A fresh Stash install shows a "Release Notes" modal** on the first page load. UI tests have to close it.
@@ -114,6 +131,8 @@ Notes from building the plugins in this repo against **Stash v0.32**. Where a no
   - The service user needs the groups `render` and `video`.
   - It also offers the software renderer as an "adapter", which is 30 times slower than the processor. Measure each adapter before using it.
   - Run the model in a process of its own: a driver crash takes the process with it.
+- **A copy of Stash's data in your service has a race.** The service asks Stash for changes, the user saves something, and then the older answer arrives and overwrites the newer state. Remember when you wrote each item, and ignore answers that were asked for before that.
+- **A long calculation in numpy blocks other threads** when it consists of many small steps. Give it an executor with one thread of its own, and hand over the finished result under a lock.
 - **Keep data outside the plugin folder**, because plugin updates replace that folder. Use `/var/lib/<name>` or `<config dir>/plugin_data/<id>`.
 
 ## Testing (with a throwaway Stash, your real one stays untouched)
@@ -137,6 +156,8 @@ Notes from building the plugins in this repo against **Stash v0.32**. Where a no
   - On Windows without Python or Node, a small PowerShell script with `System.Net.WebSockets.ClientWebSocket` works as the CDP driver (steps as JSON: go, js, shot). Windows PowerShell 5.1 reads such JSON files as ANSI, so keep them ASCII (`←` instead of `←`).
     - PowerShell variables are case-insensitive: a `$plan` variable must not be called `$steps` when the script has a `[string]$Steps` parameter, or the array is silently turned into a string.
     - To see a page with plentiful data, replace `window.fetch` with `Page.addScriptToEvaluateOnNewDocument` and answer some calls with invented numbers.
+    - Edge restores the tabs of the last run when it was killed. They go on running in the background and write into the same `localStorage` as your test. Close all other tabs first (`/json` lists them, `/json/close/<id>` closes one).
+    - `Emulation.setDeviceMetricsOverride` with `mobile: true` and `Input.dispatchTouchEvent` test swiping and pinching. In our tests such a tap created no `click`, so send that separately.
     - Set the viewport with `Emulation.setDeviceMetricsOverride`. Headless Edge otherwise renders a narrow mobile layout.
     - Windows reaches a WSL Stash at `localhost` (verified) or through the WSL IP (`hostname -I`), but not always at `127.0.0.1`.
   - Playwright's Chromium in WSL needs `libatomic1` (sudo). Windows Edge over CDP avoids that.
@@ -145,6 +166,8 @@ Notes from building the plugins in this repo against **Stash v0.32**. Where a no
   - JS syntax check without Node: `esprima` (pip) in a Python venv parses the UI files.
 - **aiohttp:** `web.Application(client_max_size=0)` (unlimited, for a proxy) is taken literally by `BodyPartReader.read()` in newer versions ("Maximum request body size 0 exceeded"). Read uploads with `read_chunk()` and enforce your own limit.
 - **Test images:** the public-domain astronaut photo from scikit-image (`v0.22.0/skimage/data/astronaut.png`) has a clear face. Use a "blur FACE_FEMALE" preset to check censoring without explicit material.
+- **Test what must never be shown.** Tag some items with the "leave out" tag, then ask every list and every picture address of the plugin for them, also directly by number. Caches are the usual gap.
+- **Rehearse an update with a copy of the real data.** Start the new version on another port, bound to 127.0.0.1, on a copy of the database, and only call functions that read. It showed two things a small test library had not: right after the start, the inbox counted all 260,000 old items as new, and a request that came in while the scanner was being put away got lost, because that takes much longer with a large library. Delete the copy afterwards.
 - **Clean up afterwards:** units, `/var/lib/<name>`, the test folder.
   - `pkill -f "<pattern>"` inside `wsl.exe -- bash -c '…'` also matches that bash (its command line contains the pattern) and kills it, so later commands in the same string never run. Stop the process in its own call, or use `pkill -f "^./stash"`.
 

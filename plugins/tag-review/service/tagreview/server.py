@@ -35,6 +35,9 @@ def public(req):
     return False
 
 
+MODULES = ("persons", "check", "inbox", "markers", "galleries", "atlas", "swipe")      # /api/inbox.page is do_page in inbox.py
+
+
 class Server:
     def __init__(self, svc):
         self.svc, self.version = svc, read_version()
@@ -100,15 +103,23 @@ class Server:
         return res
 
     async def api(self, req):
-        fn = getattr(self, "do_" + req.match_info["name"], None)
+        mod, _, name = req.match_info["name"].rpartition(".")
+        fn = getattr(self if not mod else getattr(self.svc, mod) if mod in MODULES else None, "do_" + name, None)
         if fn is None:
             raise web.HTTPNotFound()
-        if req.method == "GET" and req.match_info["name"] not in ("state", "frame", "tags", "history", "folders"):
+        if req.method == "GET" and req.match_info["name"] not in ("state", "frame", "tags", "history", "folders", "atlas.tile"):
             raise web.HTTPMethodNotAllowed("GET", ["POST"])
+        if req.match_info["name"] in ("frame", "atlas.tile") and req.cookies.get("beta_safe") == "1":
+            raise web.HTTPForbidden(reason="censoring is on")         # Beta Safe censors this browser: these pictures would bypass it
         if not self.svc.brain.ready and req.match_info["name"] not in ("state", "seen"):
             raise ValueError("still loading, please wait a moment")
         q = await req.json() if req.method == "POST" else dict(req.query)
-        r = await fn(q, req)
+        if mod:
+            self.svc.viewer.seen()
+        r = await fn(q, await self.only(q) if mod else req)
+        if isinstance(r, bytes):
+            jpeg = r[:2] == b"\xff\xd8"
+            return web.Response(body=r, content_type="image/jpeg" if jpeg else "application/octet-stream", headers={"Cache-Control": "private, max-age=86400"} if jpeg else None)
         return r if isinstance(r, web.StreamResponse) else web.json_response(r, dumps=lambda o: json.dumps(o, default=float))
 
     async def only(self, q):
@@ -121,7 +132,7 @@ class Server:
 
     async def do_seen(self, q, req):
         self.svc.viewer.seen()
-        return {"ok": True}
+        return {"ok": True, "inbox": self.svc.inbox.count() if self.svc.brain.ready else None}
 
     async def do_batch(self, q, req):
         self.svc.viewer.seen()
@@ -189,9 +200,7 @@ class Server:
         return {"list": await self.svc.fast(self.svc.history)}
 
     async def do_frame(self, q, req):
-        """A frame of a scene. Not while Beta Safe censors this browser: these pictures would bypass it."""
-        if req.cookies.get("beta_safe") == "1":
-            raise web.HTTPForbidden(reason="censoring is on")
+        """A frame of a scene."""
         row, t = int(q["row"]), round(float(q.get("t", 0)), 2)
         if self.svc.brain.kind[row] != 1 or self.svc.brain.skip[row]:
             raise web.HTTPNotFound()
@@ -271,6 +280,12 @@ class Server:
         s, act = self.svc, q.get("id")
         if s.job and s.job["what"] == "rest":
             await s.end_job()
+        if len(q.get("ids") or ()) > 1:                                # swipes, shown as one step
+            async def each(job):
+                for i in sorted(ints(q["ids"]), reverse=True):
+                    await s.undo(i)
+                    job["done"] += 1
+            return s.start_job("undo", len(q["ids"]), each)
         n = s.undo_size(act)
         if n > 300:
             return s.start_job("undo", n, lambda job: s.undo(act, lambda k: job.update(done=job["done"] + k)))
@@ -298,8 +313,11 @@ class Server:
         s, old = self.svc.settings, list(self.svc.settings["leave_out"])
         if "leave_out" in q:
             s["leave_out"] = sorted({str(x).strip() for x in q["leave_out"] if str(x).strip()}, key=str.lower)
-        if "faces" in q:
-            s["faces"] = bool(q["faces"])
+        for k in ("faces", "rush"):
+            if k in q:
+                s[k] = bool(q[k])
+        if s["rush"]:
+            self.svc.inbox.hurry()
         if "details" in q:
             s["details"] = bool(q["details"])
             self.svc.details_now()
@@ -315,6 +333,7 @@ class Server:
         if self.svc.sync_lock.locked():
             raise ValueError("already running")
         await self.svc.sync(bool(q.get("full")))
+        self.svc.inbox.hurry()
         return self.svc.sync_state
 
     async def do_scan(self, q, req):

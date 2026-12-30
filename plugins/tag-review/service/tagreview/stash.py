@@ -159,8 +159,7 @@ class Stash:
                            "image_count scene_count } } }")
         out = []
         for p in d["findPerformers"]["performers"]:
-            img = p.get("image_path") or ""
-            img = "" if "default=true" in img else "/" + img.split("://", 1)[-1].split("/", 1)[-1]
+            img = self._img(p.get("image_path"))
             name = p["name"] + (" (%s)" % p["disambiguation"] if p.get("disambiguation") else "")
             out.append((int(p["id"]), name, p.get("alias_list") or [], p.get("gender") or "", img, (p.get("image_count") or 0) + (p.get("scene_count") or 0)))
         return out
@@ -202,6 +201,86 @@ class Stash:
         lst = [{"id": str(i), "details": t} for i, t in texts.items()]
         for i in range(0, len(lst), PART):
             await self.gql("mutation($i: [%s!]!) { %s(input: $i) { id } }" % (inp, m), {"i": lst[i:i + PART]})
+
+    # ------------------------------------------------- markers, galleries, performers
+    async def markers(self, scenes):
+        """The markers of these scenes: {scene: [{id, title, start, end, tag, name}]}."""
+        d = await self.gql("query($i: [ID!]) { findScenes(ids: $i, filter: {per_page: -1}) { scenes { id scene_markers { id title seconds end_seconds primary_tag { id name } } } } }",
+                           {"i": [str(i) for i in scenes]})
+        return {int(s["id"]): [{"id": int(m["id"]), "title": m["title"], "start": m["seconds"], "end": m.get("end_seconds"), "tag": int(m["primary_tag"]["id"]), "name": m["primary_tag"]["name"]}
+                               for m in s["scene_markers"]] for s in d["findScenes"]["scenes"]}
+
+    async def marker_add(self, scene, tag, start, end=None):
+        """No title: Stash then shows the name of the tag."""
+        i = dict({"title": "", "seconds": start, "scene_id": str(scene), "primary_tag_id": str(tag)}, **({} if end is None else {"end_seconds": end}))
+        return int((await self.gql("mutation($i: SceneMarkerCreateInput!) { sceneMarkerCreate(input: $i) { id } }", {"i": i}))["sceneMarkerCreate"]["id"])
+
+    async def marker_del(self, ids):
+        await self.gql("mutation($i: [ID!]!) { sceneMarkersDestroy(ids: $i) }", {"i": [str(i) for i in ids]})
+
+    async def galleries(self):
+        """Galleries that pictures can be added to: not those made from a folder or a zip file."""
+        d = await self.gql("{ findGalleries(filter: {per_page: -1}) { galleries { id title image_count folder { id } files { id } } } }")
+        return [{"id": int(g["id"]), "title": g["title"] or "#" + g["id"], "count": g["image_count"]} for g in d["findGalleries"]["galleries"] if not g["folder"] and not g["files"]]
+
+    async def galleries_of(self, ids):
+        """The own galleries these pictures are in: {id: [{id, title}]}."""
+        d = await self.gql("query($i: [ID!]) { findImages(ids: $i, filter: {per_page: -1}) { images { id galleries { id title folder { id } files { id } } } } }", {"i": [str(x) for x in ids]})
+        return {int(x["id"]): [{"id": int(g["id"]), "title": g["title"] or "#" + g["id"]} for g in x["galleries"] if not g["folder"] and not g["files"]] for x in d["findImages"]["images"]}
+
+    async def gallery(self, gid):
+        g = (await self.gql("query($i: ID!) { findGallery(id: $i) { title image_count } }", {"i": str(gid)}))["findGallery"]
+        return g and {"title": g["title"], "count": g["image_count"]}
+
+    async def gallery_add(self, title, perfs=(), tags=()):
+        i = {"title": title, "performer_ids": [str(p) for p in perfs], "tag_ids": [str(t) for t in tags]}
+        return int((await self.gql("mutation($i: GalleryCreateInput!) { galleryCreate(input: $i) { id } }", {"i": i}))["galleryCreate"]["id"])
+
+    async def gallery_images(self, gid, ids, add):
+        m, inp = ("addGalleryImages", "GalleryAddInput") if add else ("removeGalleryImages", "GalleryRemoveInput")
+        for i in range(0, len(ids), PART):
+            await self.gql("mutation($i: %s!) { %s(input: $i) }" % (inp, m), {"i": {"gallery_id": str(gid), "image_ids": [str(x) for x in ids[i:i + PART]]}})
+
+    async def gallery_del(self, gid):
+        await self.gql("mutation($i: GalleryDestroyInput!) { galleryDestroy(input: $i) }", {"i": {"ids": [str(gid)], "delete_file": False, "delete_generated": False}})
+
+    @staticmethod
+    def _img(path):
+        """The address of a performer's picture without the host; "" if there is only Stash's placeholder."""
+        path = path or ""
+        return "" if "default=true" in path or not path else "/" + path.split("://", 1)[-1].split("/", 1)[-1]
+
+    async def performer(self, pid):
+        p = (await self.gql("query($i: ID!) { findPerformer(id: $i) { name image_count scene_count gallery_count group_count } }", {"i": str(pid)}))["findPerformer"]
+        return p and {"name": p["name"], "used": p["image_count"] + p["scene_count"] + p["gallery_count"] + p["group_count"]}
+
+    async def performer_add(self, name, image=None):
+        """Returns (id, address of the picture)."""
+        i = dict({"name": name}, **({"image": image} if image else {}))
+        p = (await self.gql("mutation($i: PerformerCreateInput!) { performerCreate(input: $i) { id image_path } }", {"i": i}))["performerCreate"]
+        return int(p["id"]), self._img(p["image_path"])
+
+    async def performer_image(self, pid, image):
+        """Set a performer's picture (None: remove it). Returns its address."""
+        p = (await self.gql("mutation($i: PerformerUpdateInput!) { performerUpdate(input: $i) { image_path } }", {"i": {"id": str(pid), "image": image}}))["performerUpdate"]
+        return self._img(p["image_path"])
+
+    async def performer_picture(self, pid):
+        """The picture itself, as it is in Stash. None: there is none."""
+        p = (await self.gql("query($i: ID!) { findPerformer(id: $i) { image_path } }", {"i": str(pid)}))["findPerformer"]
+        return await self.fetch(self._img(p["image_path"])) if p and self._img(p["image_path"]) else None
+
+    async def performer_del(self, pid):
+        await self.gql("mutation($i: ID!) { performerDestroy(input: {id: $i}) }", {"i": str(pid)})
+
+    async def fetch(self, path):
+        """A picture from Stash. None if there is none."""
+        h = {"ApiKey": self.cfg.api_key} if self.cfg.api_key else {}
+        try:
+            async with self.http.get(self.base + path, headers=h, allow_redirects=False) as r:
+                return (await r.read() or None) if r.status == 200 and "svg" not in (r.headers.get("Content-Type") or "") else None
+        except (aiohttp.ClientError, TimeoutError) as exc:
+            raise StashError("Stash does not answer: %s" % (exc or type(exc).__name__)) from exc
 
     async def slow_plugins(self):
         """Plugins that start a program whenever a picture or scene changes. They make every save slow."""

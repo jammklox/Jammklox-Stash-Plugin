@@ -14,6 +14,7 @@ import numpy as np
 
 QUICK = {"-tags": {"is_missing": "tags"}, "-performers": {"is_missing": "performers"}, "-galleries": {"is_missing": "galleries"},
          "-studio": {"is_missing": "studio"}, "-organized": {"organized": False}}
+# Quick ones that only this plugin can answer ("=inbox", "=faceless") are functions in Filters.local.
 # What a saved filter was made for -> the type of its conditions, in the order in which the page lists them.
 MODES = {"IMAGES": "ImageFilterType", "SCENES": "SceneFilterType", "PERFORMERS": "PerformerFilterType", "GALLERIES": "GalleryFilterType", "STUDIOS": "StudioFilterType",
          "TAGS": "TagFilterType", "GROUPS": "GroupFilterType", "MOVIES": "GroupFilterType", "SCENE_MARKERS": "SceneMarkerFilterType"}
@@ -119,6 +120,7 @@ class Filters:
         self.stash, self.brain, self.lock = stash, brain, asyncio.Lock()
         self.types, self.star = {}, 20               # input types of this Stash: {type: {field: type}}; percent per star
         self.sets, self.kept = {}, (None, None)      # key -> {"name", "mode", "at", "unknown", "has": {kind: bool per id}}
+        self.local = {}                              # key -> function that gives {kind: ids}
 
     async def _types(self):
         if not self.types:
@@ -140,6 +142,8 @@ class Filters:
 
     async def _ask(self, key, saved):
         """Ask Stash what one filter matches."""
+        if key in self.local:
+            return self._keep(key, "", [], await asyncio.to_thread(self.local[key]))
         if key in QUICK:
             return self._keep(key, "", [], {k: await self.stash.ids(k, QUICK[key]) for k in (0, 1)})
         types, f = await self._types(), saved[key]
@@ -173,9 +177,10 @@ class Filters:
         """Find out what matches these filters, if that is not known yet or was found out more than age seconds ago."""
         async with self.lock:
             need = [k for k in keys if k not in self.sets or age is not None and time.time() - self.sets[k]["at"] >= age]
-            saved = await self.saved() if any(k not in QUICK for k in need) else {}
+            quick = QUICK.keys() | self.local.keys()
+            saved = await self.saved() if any(k not in quick for k in need) else {}
             for k in need:
-                if k not in QUICK and k not in saved:
+                if k not in quick and k not in saved:
                     self.sets.pop(k, None)
                     raise Gone(k)
                 self.sets[k] = await self._ask(k, saved)

@@ -29,6 +29,7 @@ REF = np.array([[38.2946, 51.6963], [73.5318, 51.5014], [56.0252, 71.7366], [41.
 SMALL_FACE = 90          # narrower than this in the thumbnail: take the face from the original file
 MIN_FACE = 28            # narrower than this even there: not usable
 SAME_FRAME = 0.97        # frames of a scene more alike than this count once
+FEWEST = 48              # frames of a close look, however slow the computer is
 
 
 # ------------------------------------------------------------------ devices
@@ -196,14 +197,14 @@ def load_picture(job):
     return [(0.0, im)], full
 
 
-def video_frames(path, want, biggest=960):
-    """Up to `want` frames spread over the video, as (second, picture)."""
+def video_frames(path, want, biggest=960, step=4.0):
+    """A frame every `step` seconds, but not more than `want`, as (second, picture)."""
     import av
     res = []
     with av.open(path) as c:
         s = c.streams.video[0]
         dur = float(c.duration / av.time_base) if c.duration else float((s.duration or 0) * s.time_base)
-        n = int(np.clip(round(dur / 4), 3, want))
+        n = int(np.clip(round(dur / step), 3, want))
         start = float((s.start_time or 0) * s.time_base)
 
         def take(fr):
@@ -239,7 +240,7 @@ def video_frames(path, want, biggest=960):
 
 def load(job):
     if job["kind"] == 1:
-        return video_frames(job["full"], job.get("frames") or 24), None
+        return video_frames(job["full"], job.get("frames") or 24, job.get("biggest") or 960, job.get("step") or 4.0), None
     return load_picture(job)
 
 
@@ -293,9 +294,11 @@ class Worker:
             raise RuntimeError("the graphics card returned nonsense")
         return y
 
-    def result(self, job, ts, sig, joy, faces, t0):
+    def result(self, job, ts, sig, joy, faces, t0, at=None):
         head = {"row": job["row"], "n": len(ts), "t": ts, "ms": round(1000 * (time.time() - t0)),
                 "faces": [{"f": f, "box": x["box"], "s": x["s"], "px": x["px"]} for f, x in faces]}
+        if at:
+            head["at"] = at
         self.send(head, np.concatenate([sig, joy], 1), np.stack([x["e"] for _, x in faces]) if faces else np.zeros((0, 512)))
 
     def pictures(self, items):
@@ -308,17 +311,26 @@ class Worker:
 
     def scene(self, job, fr):
         t0 = time.time()
+        if job.get("limit") and len(fr) > FEWEST:         # seconds: a slow computer looks at fewer frames, so that nothing else has to wait for long
+            some = [im for _, im in fr[::len(fr) // BATCH][:BATCH]]
+            self.run_sig(some), self.run_joy(some)
+            n = max(FEWEST, int(job["limit"] * BATCH / (time.time() - t0)))
+            fr = [fr[i] for i in np.linspace(0, len(fr) - 1, n).astype(int)] if n < len(fr) else fr
         sig = self.run_sig([im for _, im in fr])
-        keep = []
-        for i in range(len(fr)):
-            if not keep or (sig[keep] @ sig[i]).max() < SAME_FRAME:
+        keep, at = [], []                                 # at: every moment, and which of the kept frames it looks like
+        for i, (t, _) in enumerate(fr):
+            like = sig[keep] @ sig[i] if keep else np.zeros(1)
+            if not keep or like.max() < SAME_FRAME:
                 keep.append(i)
+                at.append([t, len(keep) - 1])
+            else:
+                at.append([t, int(like.argmax())])
         fut = []
         if job.get("faces"):
             for i in sorted(set(keep[int(x)] for x in np.linspace(0, len(keep) - 1, min(8, len(keep))))):
                 fut.append((keep.index(i), self.fpool.submit(self.faces.all, fr[i][1], None, 3)))
         joy = self.run_joy([fr[i][1] for i in keep])
-        self.result(job, [fr[i][0] for i in keep], sig[keep], joy, [(f, x) for f, u in fut for x in u.result()], t0)
+        self.result(job, [fr[i][0] for i in keep], sig[keep], joy, [(f, x) for f, u in fut for x in u.result()], t0, at)
 
     def reference(self, job):
         """Profile picture of a performer: only the biggest face counts."""

@@ -1,6 +1,6 @@
 name: Tag Review
-description: Suggests tags, performers and descriptions for pictures and scenes and lets you confirm them quickly, many at a time in a grid or one by one, also limited by your saved filters. Learns from your answers, shows how reliable every tag is (with a statistics page), and never changes anything without a click. Runs on your own machine and needs the Tag Review service (one-time sudo bash setup.sh).
-version: 0.2.0
+description: Suggests tags, performers, scene markers, galleries and descriptions, and lets you confirm them quickly - in a grid, one by one, by swiping on the phone or on a map of your library. An inbox for new imports, unknown people to name once, a check of your old tags, and statistics about how reliable it is. Learns from your answers and never changes anything without a click. Runs on your own machine and needs the Tag Review service (one-time sudo bash setup.sh).
+version: 0.3.0
 url: https://github.com/jammklox/Jammklox-Stash-Plugin
 
 settings:
@@ -16,6 +16,14 @@ settings:
 ui:
   javascript:
     - ui/stats.js
+    - ui/inbox.js
+    - ui/people.js
+    - ui/player.js
+    - ui/markers.js
+    - ui/galleries.js
+    - ui/check.js
+    - ui/map.js
+    - ui/swipe.js
     - ui/tag-review.js
   css:
     - ui/tag-review.css

@@ -456,15 +456,17 @@ class Brain:
         if self.bg is None and self._sample(force=True):
             self.train(self.on_tags())
 
-    def restack(self, folders=None):
-        """Group near-identical pictures of one folder. The first one leads."""
+    def restack(self, folders=None, rows=None):
+        """Group near-identical pictures of one folder. The first one leads. rows: only these are new, so only the parts with them are compared."""
         with self.lock:
             n = self.n
             ok = np.flatnonzero((self.fc[:n] > 0) & (self.kind[:n] == 0) & ~self.gone[:n])
             fo, ids = self.folder[ok].copy(), self.id[ok].copy()
         order = np.lexsort((ids, fo))
         ok, fo = ok[order], fo[order]
-        new = np.arange(n, dtype=np.int32)
+        new, fresh = np.arange(n, dtype=np.int32), np.full(n, rows is None)
+        if rows is not None:
+            fresh[rows] = True
         cut = np.flatnonzero(np.diff(fo)) + 1
         for part in np.split(ok, cut):
             if folders is not None and len(part) and int(self.folder[part[0]]) not in folders:
@@ -472,6 +474,9 @@ class Brain:
                 continue
             for i in range(0, len(part), 1500):
                 p = part[i:i + 1500]
+                if not fresh[p].any():
+                    new[p] = self.stack[p]
+                    continue
                 if len(p) < 2:
                     continue
                 X = self.feats.rows(self.fs[p])[:, :SIG]
@@ -532,17 +537,30 @@ class Brain:
             rows = np.flatnonzero(m)
             return rows, like[rows]
 
-    def batch(self, tids, perf=None, pp=None, kind=None, lo=60, hi=100, sort="sure", n=60, stacks=True, seed=0, only=None):
-        """One page: stacks of items where all chosen tags (and the performer) seem to fit."""
-        t0 = time.time()
-        rows, like = self.candidates(tids, perf, pp, kind, only)
+    def old(self, tid, only=None):
+        """Items that had this tag already and nobody has confirmed it here: (rows, what the AI thinks of it)."""
+        t = self.tags.get(tid)
+        if t is None or t.P is None:
+            raise ValueError("this tag is switched off, so the AI has no opinion about it")
+        with self.lock:
+            n = self.n
+            rows = np.flatnonzero(self.both((self.fc[:n] > 0) & ~self.gone[:n] & ~self.skip[:n] & t.has[:n] & (t.ans[:n] == 0), only))
+            return rows, t.P[rows]
+
+    def batch(self, tids, perf=None, pp=None, kind=None, lo=60, hi=100, sort="sure", n=60, stacks=True, seed=0, only=None, pool=None):
+        """One page: stacks of items where all chosen tags (and the performer) seem to fit. pool: (rows, likelihood) of items to check instead."""
+        t0, old = time.time(), pool is not None
+        rows, like = pool if old else self.candidates(tids, perf, pp, kind, only)
+        if old and kind in (0, 1):
+            m = self.kind[rows] == kind
+            rows, like = rows[m], like[m]
         hist = np.bincount(np.minimum(like // (FULL // 20), 19), minlength=20) if len(rows) else np.zeros(20, int)
         m = (like >= lo * 600 - 300) & (like <= hi * 600 + 300)
         rows, like = rows[m], like[m].astype(np.int64)
         with self.lock:
-            acc = {i: self.quality(self.tags[i], self._open(self.tags[i], rows)) for i in tids}
+            acc = {} if old else {i: self.quality(self.tags[i], self._open(self.tags[i], rows)) for i in tids}
             st = self.stack[rows] if stacks else rows
-            key = {"sure": lambda: -like, "unsure": lambda: np.abs(like - FULL // 2), "new": lambda: -self.created[rows],
+            key = {"sure": lambda: -like, "doubt": lambda: like, "unsure": lambda: np.abs(like - FULL // 2), "new": lambda: -self.created[rows],
                    "views": lambda: -self.views[rows].astype(np.int64), "random": lambda: np.random.default_rng(seed).permutation(len(rows)),
                    "stack": lambda: -np.bincount(st, minlength=self.n)[st] if len(st) else st}.get(sort, lambda: -like)()
             o = np.lexsort((-self.id[rows], -like, key)) if sort != "sure" else np.lexsort((-self.id[rows], key))
@@ -555,8 +573,8 @@ class Brain:
             for i in np.flatnonzero(np.isin(st, list(lead))) if len(first) else []:
                 groups[lead[int(st[i])]].append(int(rows[i]))
             tags = [self.tags[i] for i in tids]
-            items = [{"row": g[0], "more": g[1:], "p": {t.id: 100.0 if t.has[g[0]] or t.ans[g[0]] > 0 else pct(t.P[g[0]]) for t in tags},
-                      "have": [t.id for t in tags if t.has[g[0]] or t.ans[g[0]] > 0], "like": pct(int(like[i])), **self.item(g[0])}
+            items = [{"row": g[0], "more": g[1:], "p": {t.id: 100.0 if not old and (t.has[g[0]] or t.ans[g[0]] > 0) else pct(t.P[g[0]]) for t in tags},
+                      "have": [t.id for t in tags if not old and (t.has[g[0]] or t.ans[g[0]] > 0)], "like": pct(int(like[i])), **self.item(g[0])}
                      for g, i in zip(groups, first)]
         return {"items": items, "stacks": total, "count": int(len(rows)), "open": int(hist.sum()), "hist": hist.tolist(),
                 "acc": acc, "ms": round(1000 * (time.time() - t0), 1)}

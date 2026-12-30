@@ -3,7 +3,7 @@
 (function () {
   "use strict";
 
-  window.TagReviewStats = function (kit) {
+  (window.TagReviewParts = window.TagReviewParts || {}).stats = function (kit) {
     var h = kit.h, T = kit.T, num = kit.num, many = kit.many;
     var data = null, loading = false, failed = false, box = null, tipEl = null;
     var asTable = {}, all = {}, sort = { tags: { by: "found", up: false }, people: { by: "found", up: false } };
