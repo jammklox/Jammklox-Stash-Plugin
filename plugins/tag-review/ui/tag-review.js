@@ -1,6 +1,7 @@
 /* Tag Review - Stash UI (plain JS, no build step).
  * Page /tag-review: confirm suggested tags, names and descriptions in a grid or one by one, choose tags, search, scan.
  * The other tabs have files of their own (inbox.js, people.js, markers.js with player.js, galleries.js, map.js, swipe.js, stats.js).
+ * color-filter.js is no tab: it adds a color filter to the sidebar of Stash's own lists.
  * Each adds a function to window.TagReviewParts that gets the helpers from here and returns { page, load, hide, key, ... }.
  * Stash sends all files as one script.
  * On every other Stash page this file only tells the service that somebody is viewing and shows how much is in the Inbox. */
@@ -1337,7 +1338,7 @@
 
   /* What the files of the other tabs get to work with. */
   var kit = {
-    S: S, h: h, add: add, clear: clear, icon: icon, T: T, num: num, pc: pc, many: many, mmss: mmss, dur: dur, clockTime: clockTime, store: store, debounce: debounce, api: api, base: base, oops: oops, say: say,
+    S: S, h: h, add: add, clear: clear, icon: icon, T: T, num: num, pc: pc, many: many, mmss: mmss, dur: dur, clockTime: clockTime, store: store, debounce: debounce, api: api, base: base, configure: configure, oops: oops, say: say,
     select: select, field: field, picker: picker, people: people, search: search, has: has, range: range, dialog: dialog, closeDialog: closeDialog, lasts: lasts,
     thumb: thumb, link: link, still: still, picture: picture, aspect: aspect, zoom: zoom, media: media, face: face, censored: censored, preview: preview, whoLabel: whoLabel,
     keysOf: keysOf, filterNote: filterNote, filters: function () { return filterField(S.filter, setFilter); }, setFilter: setFilter, tagName: tagName,

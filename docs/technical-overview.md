@@ -420,6 +420,23 @@ Measured with 5,194 pictures of 304 real galleries, lined up as if they were in 
 - **Colors:** orange is what Stash has, blue what the AI thinks. This holds in every tab.
 - **Swipes** are sent in the background. What has not been sent yet survives a reload (`localStorage`). Several swipes in a row are one step in the history.
 
+### Color filter in Stash's own lists
+
+```
+ui/color-filter.js   section in the sidebar ──► Stash's filter: custom_fields [{field: "Color", modifier: INCLUDES, value: ["#d62828 ±40", "≥20%", "most first"]}]
+                     window.fetch, only FindImages / FindImagesMetadata / FindScenes with that condition:
+                        POST :9996/api/colors.find {kind, find, object, fresh} ──► {count, ids of this page}
+                        then Stash's own query with image_ids / scene_ids instead of the filter, and the real count put in
+service/colors.py    scan: thumbnail or sprite ──► histogram (one byte for each of 619 groups of similar colors) in colors.u8, state in table colors
+```
+
+- **Why custom_fields:** Stash's page keeps such a condition in the address, the labels and saved filters without knowing what it means. One entry with several colors = one of them, several entries = all of them.
+- **Stash takes an empty `image_ids` for "everything".** No match is therefore answered by the wrapper itself. If the service does not answer, the list shows the error, never a wrong result.
+- **Order:** `Stash.ordered()` gets all ids that match the other conditions, in Stash's order, and `Colors.orders` keeps them for 15 minutes. After a change on the page (`fresh: 1`) the lists that may have changed are asked again, after deleting something (`2`) all of them. If an id no longer exists, Stash refuses the whole page, and the wrapper asks once more with `fresh: 2`.
+- **Colors** are compared in OKLab, with the saturation relative to the brightness and compressed, so that red in the shade is still red and skin is not. `space()` and `reach()` exist in Python and in JS (for the bright part of the wheel): change both. Another way to count needs a new `VERSION`, then everything is looked at again.
+- **The scan** has two processes (nice 19) that exist only while there is something to do. An item is looked at again when its path, size or length changes. Scenes without a sprite (cover only) and broken pictures are tried again once a day.
+- A range from 0 to 100 % deviation was chosen with 1,500 pictures of a real library: at 40 % red matches 1.4 %, blue 0.7 %; a wider range would soon match nearly everything.
+
 ### Speed: nobody waits
 
 Measured with 260,000 items and 250,000 faces: a page takes 10 to 40 ms, also while the AI is learning. The statistics take 0.3 s for 120 tags, a filter 2 ms once Stash has answered (Stash itself: 1.7 s for 177,000 ids). That only works because of three rules:

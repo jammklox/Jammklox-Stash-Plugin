@@ -12,6 +12,8 @@ import time
 
 import numpy as np
 
+from .colors import split
+
 QUICK = {"-tags": {"is_missing": "tags"}, "-performers": {"is_missing": "performers"}, "-galleries": {"is_missing": "galleries"},
          "-studio": {"is_missing": "studio"}, "-organized": {"organized": False}}
 # Quick ones that only this plugin can answer ("=inbox", "=faceless") are functions in Filters.local.
@@ -120,6 +122,7 @@ class Filters:
         self.stash, self.brain, self.lock = stash, brain, asyncio.Lock()
         self.types, self.star = {}, 20               # input types of this Stash: {type: {field: type}}; percent per star
         self.sets, self.kept = {}, (None, None)      # key -> {"name", "mode", "at", "unknown", "has": {kind: bool per id}}
+        self.colors = None                           # knows how much of which color everything has
         self.local = {}                              # key -> function that gives {kind: ids}
 
     async def _types(self):
@@ -153,7 +156,11 @@ class Filters:
         c, unknown = convert(types, MODES[mode], f["object_filter"], self.star)
         if mode not in FIRST:
             kind = int(mode == "SCENES")
-            return self._keep(name, mode, unknown, {kind: await self.stash.ids(kind, c, text)})
+            c, colors = split(c)                                       # from the color filter in the sidebar: Stash does not know it
+            ids = await self.stash.ids(kind, c, text)
+            if colors:
+                ids = await asyncio.to_thread(self.colors.matching, kind, ids, colors)
+            return self._keep(name, mode, unknown, {kind: ids})
         query, arg, field = FIRST[mode]
         d = await self.stash.gql("query($c: %s, $q: String) { %s(filter: {per_page: -1, q: $q}, %s: $c) { %s { %s } } }" % (
             MODES[mode], query, arg, field, "scene { id }" if mode == "SCENE_MARKERS" else "id"), {"c": c, "q": text})

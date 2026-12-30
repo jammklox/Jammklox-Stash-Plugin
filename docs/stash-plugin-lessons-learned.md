@@ -36,6 +36,8 @@ Notes from building the plugins in this repo against **Stash v0.32**. Where a no
   - Old filters contain old forms: a rating as plain stars, `movies` instead of `groups`.
   - The filters a page starts with are in `configuration { ui }` under `defaultFilters.<view>`.
 - **`per_page: -1` gets slow with the square of the result.** All ids of 177,000 pictures took 9.3 s in one go, but 1.7 s in pages of 10,000 sorted by `id`, three at a time.
+  - Sorted lists are different: Stash sorts everything again for every page. 237,000 pictures by `path` took 23 s in pages of 10,000, 8 s in pages of 60,000 (three at a time); by `title` 14 s and 6 s.
+- **`findImages(image_ids: [])` and `findScenes(scene_ids: [])` mean "no restriction"**, not "nothing". With ids, the filter and the page are ignored, the order of the ids is kept, and one id that does not exist makes the whole query fail.
 - **`performers_filter` inside an image filter finds nothing with some conditions**, for example `birth_year`, although the same condition works in `findPerformers`. Ask for the performers first, then for `performers: {modifier: INCLUDES, value: […ids]}`.
 
 - **`is_missing: "galleries"`** finds pictures without a gallery, `has_markers: "true"` scenes with markers (a string, not a boolean).
@@ -77,6 +79,11 @@ Notes from building the plugins in this repo against **Stash v0.32**. Where a no
 - **Own settings UI:** `patch.instead("PluginSettings", …)` can add anything to a plugin's block under *Settings → Plugins* (check `props.pluginID`). The tabs on the left of the settings page are fixed.
 - **Pictures of performers without a picture** are an SVG silhouette (`image/svg+xml`), which PIL and OpenCV cannot read.
   - Keep a DOM fallback in case a patch name disappears in a future version.
+- **Own filter in the sidebar of a list** (verified, color filter of Tag Review):
+  - `patch.before("FilteredImageList.SidebarSections", …)` and `FilteredSceneList.SidebarSections` add a section, also on the pages of performers, studios and tags. The container gets only `children`: take `filter`, `setFilter` and `filterHook` from the props of one of Stash's sections.
+  - Stash's server only knows its own conditions. A `custom_fields` condition (`filter.makeCriterion("custom_fields")`, `filter.replaceCriteria(…)`) with a name of your own survives in the address, the labels and saved filters. A wrapper around `window.fetch` can then answer the lists that contain it.
+  - Changing a filter replaces the entry in the browser's history, so "back" leaves the list instead of undoing the filter.
+  - Do not answer with HTTP 401 on your own: Stash's page then goes to `/login`, which sends a logged-in user straight back, for ever.
 - **`patch.instead(name, fn)`:**
   - `fn` receives the original render arguments, with `next` as the **last** argument. Use `args.pop()`.
   - Render the original as its **own component**, e.g. `e(Player, {next, args})` where `Player = p => p.next.apply(null, p.args)`.
@@ -160,7 +167,7 @@ Notes from building the plugins in this repo against **Stash v0.32**. Where a no
     - `Emulation.setDeviceMetricsOverride` with `mobile: true` and `Input.dispatchTouchEvent` test swiping and pinching. In our tests such a tap created no `click`, so send that separately.
     - Set the viewport with `Emulation.setDeviceMetricsOverride`. Headless Edge otherwise renders a narrow mobile layout.
     - Windows reaches a WSL Stash at `localhost` (verified) or through the WSL IP (`hostname -I`), but not always at `127.0.0.1`.
-  - Playwright's Chromium in WSL needs `libatomic1` (sudo). Windows Edge over CDP avoids that.
+  - Playwright's Chromium in WSL needs `libatomic1`, `libnspr4`, `libnss3` and others. Without sudo: `apt-get download` them, `dpkg -x` into a folder, and point `LD_LIBRARY_PATH` there. Windows Edge over CDP avoids that.
   - Set the cookies with `Network.setCookie`, collect `Runtime.exceptionThrown`, and take screenshots.
   - Kill Edge with `taskkill /T` (plain `terminate()` leaves child processes behind).
   - JS syntax check without Node: `esprima` (pip) in a Python venv parses the UI files.
