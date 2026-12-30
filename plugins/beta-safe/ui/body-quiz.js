@@ -8,7 +8,8 @@
 
   var ROUTE = "/body-quiz";
   var BASE = "/beta-safe-api/";
-  var NAV_LABEL = "Body Quiz";
+  var TITLE = "Body Quiz";
+  var NAV_LABEL = "Game";
   var LS = { player: "bq-player", preset: "bq-preset", tab: "bq-tab" };
 
   // ---------------------------------------------------------------- utils
@@ -1307,16 +1308,21 @@
     }
     PA.register.route(ROUTE, Page);
     try {
-      // a small icon next to the Beta Safe switch
+      // a tab with icon and name between Stash's own ones (same markup as Stash's menu entries)
       var lib = PA.libraries || {};
       var icon = (lib.FontAwesomeSolid || {}).faGamepad;
       var FA = lib.ReactFontAwesome && lib.ReactFontAwesome.FontAwesomeIcon;
-      PA.patch.before("MainNavBar.UtilityItems", function (props) {
-        var link = React.createElement("a", {
-          key: "bq-nav", "data-bq-nav": "1", href: ROUTE, onClick: goTo, title: NAV_LABEL, "aria-label": NAV_LABEL,
-          className: "nav-utility btn minimal bq-nav"
-        }, FA && icon ? React.createElement(FA, { icon: icon }) : "🎮");
-        return [Object.assign({}, props, { children: [link].concat(props.children || []) })];
+      var iconClass = "nav-menu-icon d-block d-xl-inline mb-2 mb-xl-0";
+      PA.patch.before("MainNavBar.MenuItems", function (props) {
+        var link = React.createElement("div", {
+          key: "bq-nav", "data-bq-nav": "1", className: "col-4 col-sm-3 col-md-2 col-lg-auto nav-link"
+        }, React.createElement("a", {
+          href: ROUTE, onClick: goTo, title: TITLE,
+          className: "minimal p-4 p-xl-2 d-flex d-xl-inline-block flex-column justify-content-between align-items-center btn btn-primary"
+        }, FA && icon ? React.createElement(FA, { icon: icon, className: "fa-icon " + iconClass })
+          : React.createElement("span", { className: iconClass }, "🎮"),
+          React.createElement("span", null, NAV_LABEL)));
+        return [Object.assign({}, props, { children: [].concat(props.children || [], [link]) })];
       });
     } catch (e) { console.warn("Body Quiz: nav patch failed", e); }
     return true;
