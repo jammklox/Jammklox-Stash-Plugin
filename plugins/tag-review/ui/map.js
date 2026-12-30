@@ -287,8 +287,8 @@
       x.ai.length > 0 && h("div", null, h("span", { class: "tgr-lab" }, T("The AI also sees", "Die KI sieht außerdem")), h("div", { class: "tgr-chips" }, x.ai.map(function (t) { return h("span", { class: "tgr-fact" }, t.name, h("small", { text: " " + t.p + " %" })); }))),
       h("div", { class: "tgr-chips" }, h("button", { class: "tgr-b main", onclick: function () { kit.single(x.row); } }, T("Check its tags", "Tags prüfen")), h("a", { class: "tgr-b", href: kit.link(x), target: "_blank", rel: "noopener" }, T("Open in Stash", "In Stash öffnen")))];
   }
-  function common(t, on, flip, text) {
-    return h("button", { class: "tgr-rowm" + (on ? " on" : ""), "aria-pressed": String(on), onclick: flip }, h("span", { class: "nm" }, t.name), h("span", { class: "tgr-meter two", title: text }, h("i", { class: "has", style: "width:" + t.has + "%" }), h("i", { class: "ai", style: "width:" + t.ai + "%" })), h("small", { text: Math.min(100, t.has + t.ai) + " %" }));
+  function common(t, on, flip, text, who) {
+    return h("button", { class: "tgr-rowm" + (on ? " on" : ""), "aria-pressed": String(on), onclick: flip }, h("span", { class: "nm" + (who ? " tgr-named" : "") }, who && kit.mug(t.id, 48), t.name), h("span", { class: "tgr-meter two", title: text }, h("i", { class: "has", style: "width:" + t.has + "%" }), h("i", { class: "ai", style: "width:" + t.ai + "%" })), h("small", { text: Math.min(100, t.has + t.ai) + " %" }));
   }
   function sideArea(d) {
     var share = function (t) { return T(t.has + " % have it in Stash, " + t.ai + " % surely should", t.has + " % haben ihn in Stash, " + t.ai + " % sollten ihn sicher haben"); };
@@ -300,8 +300,8 @@
         extra.map(function (t) { return h("button", { class: "tgr-chip", onclick: function () { take.tags.splice(take.tags.indexOf(t), 1); drawSide(); } }, kit.tagName(t), " ✕"); }),
         h("div", { class: "tgr-key2" }, h("span", null, h("i", { class: "has" }), T("in Stash", "in Stash")), h("span", null, h("i", { class: "ai" }), T("only the AI", "nur die KI"))),
         kit.picker(T("+ another tag", "+ anderer Tag"), function (q) { return kit.search(S.st.tags.filter(function (t) { return take.tags.indexOf(t.id) < 0; }), q); }, function (t) { take.tags.push(t.id); drawSide(); })),
-      h("div", null, h("span", { class: "tgr-lab" }, T("Performer", "Darsteller")), who.map(function (p) { var on = take.perf && take.perf.id === p.id; return common(p, !!on, function () { take.perf = on ? null : { id: p.id, name: p.name }; drawSide(); }, p.has + " % / " + p.ai + " %"); }),
-        take.perf && !who.some(function (p) { return p.id === take.perf.id; }) ? h("button", { class: "tgr-chip who", onclick: function () { take.perf = null; drawSide(); } }, take.perf.name, " ✕") : kit.picker(T("another performer", "anderer Darsteller"), kit.people, function (p) { take.perf = { id: p.id, name: p.name }; drawSide(); })),
+      h("div", null, h("span", { class: "tgr-lab" }, T("Performer", "Darsteller")), who.map(function (p) { var on = take.perf && take.perf.id === p.id; return common(p, !!on, function () { take.perf = on ? null : { id: p.id, name: p.name }; drawSide(); }, p.has + " % / " + p.ai + " %", true); }),
+        take.perf && !who.some(function (p) { return p.id === take.perf.id; }) ? kit.whoChip(take.perf, function () { take.perf = null; drawSide(); }) : kit.picker(T("another performer", "anderer Darsteller"), kit.people, function (p) { take.perf = { id: p.id, name: p.name }; drawSide(); })),
       h("div", { class: "tgr-mend" }, h("button", { class: "tgr-b main", disabled: !n, onclick: tagAll }, n ? T("Tag all " + num(d.n) + " …", "Alle " + num(d.n) + " taggen …") : T("Choose something above", "Wähle oben etwas aus")), h("button", { class: "tgr-b", title: T("Untick what does not fit, page by page. The AI learns from that.", "Hake Seite für Seite ab, was nicht passt. Daraus lernt die KI."), onclick: through }, T("Look through them in the grid", "Im Raster durchsehen")), kit.undoButton())];
   }
   async function tagAll() {
@@ -351,7 +351,7 @@
       !key && m.missing > 0 && h("span", { class: "tgr-warn" }, T(num(m.missing) + " new ones are not on the map yet.", num(m.missing) + " neue sind noch nicht auf der Karte.")),
       !work && h("button", { class: "tgr-b link tight", title: T("Everything gets a new place. With a big library this takes some minutes.", "Alles bekommt einen neuen Platz. Bei einer großen Bibliothek dauert das einige Minuten."), onclick: function () { key = ""; build(false); } }, T("arrange everything anew", "alles neu anordnen"))]);
   }
-  function chips(list, name, off, cls) { return list.map(function (x) { return h("button", { class: "tgr-chip " + (cls || ""), title: T("Remove", "Entfernen"), onclick: function () { off(x); } }, name(x), " ✕"); }); }
+  function chips(list, name, off, cls) { return list.map(function (x) { return cls === "who" ? kit.whoChip(x, function () { off(x); }) : h("button", { class: "tgr-chip " + (cls || ""), title: T("Remove", "Entfernen"), onclick: function () { off(x); } }, name(x), " ✕"); }); }
   function page(box) {
     var ids = function (l) { return l.map(function (p) { return p.id; }); };
     box.appendChild(h("div", { class: "tgr-bar" },

@@ -29,7 +29,8 @@ CREATE TABLE IF NOT EXISTS tags (
 );
 CREATE TABLE IF NOT EXISTS perfs (
     id INTEGER PRIMARY KEY, name TEXT, aliases TEXT, gender TEXT, img TEXT, used INTEGER NOT NULL DEFAULT 0,
-    private INTEGER NOT NULL DEFAULT 0, ref_img TEXT, ref BLOB, gone INTEGER NOT NULL DEFAULT 0
+    private INTEGER NOT NULL DEFAULT 0, ref_img TEXT, ref BLOB, gone INTEGER NOT NULL DEFAULT 0,
+    ref_box TEXT                              -- where the face is in the profile picture ref_img; [] = none found, NULL = not known yet
 );
 CREATE TABLE IF NOT EXISTS faces (
     id INTEGER PRIMARY KEY, row INTEGER NOT NULL, t REAL NOT NULL DEFAULT 0, box TEXT, px REAL, seen INTEGER NOT NULL DEFAULT 1,
@@ -77,6 +78,8 @@ class Store:
         self.db.execute("PRAGMA synchronous=NORMAL")
         with self.lock:
             self.db.executescript(SCHEMA)
+            if "ref_box" not in {r[1] for r in self.db.execute("PRAGMA table_info(perfs)")}:      # made before 0.5.0
+                self.db.execute("ALTER TABLE perfs ADD COLUMN ref_box TEXT")
 
     def q(self, sql, args=()):
         with self.lock:

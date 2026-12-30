@@ -313,7 +313,7 @@ class Service:
             self.store.x("DELETE FROM descs_fts WHERE rowid IN (SELECT row FROM items WHERE skip=1)")
             self.store.x("DELETE FROM descs WHERE row IN (SELECT row FROM items WHERE skip=1)")
             self.store.x("UPDATE perfs SET private = id IN (SELECT DISTINCT p.perf FROM item_perfs p JOIN items i ON i.row=p.row WHERE i.skip=1)")
-            self.store.x("UPDATE perfs SET ref=NULL, ref_img=NULL WHERE private=1")
+            self.store.x("UPDATE perfs SET ref=NULL, ref_img=NULL, ref_box=NULL WHERE private=1")
         self.people.load_names()
         self.people.drop(on.tolist())
 
@@ -347,13 +347,14 @@ class Service:
             b.rescore([t for t in b.on_tags() if t.recipe["nude"]])
 
     # ----------------------------------------------------------- scan results
-    def missing_references(self):
-        return self.store.q("SELECT id, img FROM perfs WHERE gone=0 AND private=0 AND img != '' AND (ref_img IS NULL OR ref_img != img)")
+    def missing_references(self, boxes=False):
+        """Profile pictures that are new or changed. boxes: also those where only the place of the face is not known yet."""
+        return self.store.q("SELECT id, img FROM perfs WHERE gone=0 AND private=0 AND img != '' AND (ref_img IS NULL OR ref_img != img%s)" % (" OR ref_box IS NULL" if boxes else ""))
 
-    async def got_reference(self, pid, emb, err):
+    async def got_reference(self, pid, emb, box, err):
         if not err or not ("HTTP" in err or "URL" in err or "timed out" in err):      # those are tried again next time
-            await self.slow(self.store.x, "UPDATE perfs SET ref=?, ref_img=img WHERE id=? AND private=0",
-                            (None if emb is None else emb.astype("<f2").tobytes(), pid))
+            await self.slow(self.store.x, "UPDATE perfs SET ref=?, ref_box=?, ref_img=img WHERE id=? AND private=0",
+                            (None if emb is None else emb.astype("<f2").tobytes(), json.dumps(box or []), pid))
 
     async def failed(self, row, err):
         with self.brain.lock:
@@ -730,7 +731,7 @@ class Service:
                 if x["type"] == "performer":
                     self.store.x("UPDATE perfs SET gone=1 WHERE id=?", (x["id"],))
                 elif x["type"] == "picture":
-                    self.store.x("UPDATE perfs SET img='', ref=NULL, ref_img=NULL WHERE id=?", (x["perf"],))
+                    self.store.x("UPDATE perfs SET img='', ref=NULL, ref_img=NULL, ref_box=NULL WHERE id=?", (x["perf"],))
             self.store.db.executemany("UPDATE descs SET written=0 WHERE row=? AND written=3", [(r,) for r in seen])
             self.store.db.executemany("UPDATE descs SET written=3 WHERE row=?", [(b.rowof[(x["kind"], x["id"])],) for x in ch.get("text", ())])
         with b.lock:

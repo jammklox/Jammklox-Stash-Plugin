@@ -111,6 +111,7 @@
     if (S.loggedOut) { S.loggedOut = false; render(); }
     if (!res.ok || !j) throw new Error((j && j.error) || "HTTP " + res.status);
     if (j.action && name !== "undo") S.mine.push(j.action);
+    if (/^(undo|persons\.(name|faces))$/.test(name)) looks = {};       // performers may look different now
     return j;
   }
 
@@ -186,18 +187,19 @@
   function field(label, el, cls) { return h("div", { class: "tgr-f " + (cls || "") }, h("span", { class: "tgr-lab" }, label), el); }
 
   /* Text input with a list that opens on a click and scrolls to its very end. source(text, from) returns {id, name, note}s
-     or a promise of them; list.more = there are others after these. */
+     or a promise of them; list.more = there are others after these. face: the performer whose face stands in front.
+     Enter and Tab take the marked one. Tab only after typing or moving, otherwise it goes to the next field as usual. */
   function picker(placeholder, source, onpick, keep) {
-    var STEP = 100, items = [], shown = 0, at = 0, asked = 0, busy = false;
+    var STEP = 100, items = [], shown = 0, at = 0, asked = 0, busy = false, got = null, moved = false, take1 = false;     // got: the text the list is for
     var inp = h("input", { class: "tgr-in", type: "text", placeholder: placeholder, "aria-label": placeholder, autocomplete: "off", spellcheck: "false", role: "combobox", "aria-expanded": "false" });
     var list = h("div", { class: "tgr-sug", role: "listbox", onmousedown: function (e) { e.preventDefault(); }, onscroll: function () { if (list.scrollTop + list.clientHeight > list.scrollHeight - 200) grow(); } });
     var box = h("div", { class: "tgr-pick" }, inp, list);
     function show(on) { list.style.display = on ? "block" : "none"; inp.setAttribute("aria-expanded", String(!!on)); }
-    function shut() { asked++; items = []; shown = 0; busy = false; clear(list); show(false); }
+    function shut() { asked++; items = []; shown = 0; busy = moved = take1 = false; got = null; clear(list); show(false); }
     function grow() {
       if (shown < items.length) {
         items.slice(shown, shown + STEP).forEach(function (x) {
-          list.appendChild(h("button", { type: "button", tabindex: "-1", role: "option", onmousedown: function (e) { e.preventDefault(); take(x); } }, h("span", { text: x.name }), x.note && h("small", { text: x.note })));
+          list.appendChild(h("button", { type: "button", tabindex: "-1", role: "option", onmousedown: function (e) { e.preventDefault(); take(x); } }, x.face !== undefined && mug(x.face, 64), h("span", { class: "nm", text: x.name }), x.note && h("small", { text: x.note })));
         });
         shown = list.children.length;
       } else if (items.more && !busy) { busy = true; ask(items.length); }
@@ -219,25 +221,35 @@
     }
     function take(x) { inp.value = ""; shut(); if (!keep) inp.blur(); onpick(x); }
     function ask(from) {
-      var my = ++asked;
-      Promise.resolve(source(inp.value.trim(), from || 0)).then(function (r) {
+      var my = ++asked, q = inp.value.trim();
+      Promise.resolve(source(q, from || 0)).then(function (r) {
         if (my !== asked || document.activeElement !== inp) return;
         busy = false;
         if (!from) { items = []; shown = 0; clear(list); list.scrollTop = 0; }
         items = items.concat(r); items.more = r.more;
         grow();
-        if (!from) { show(items.length); place(); mark(0); }
+        if (from) return;
+        got = q; moved = false;
+        show(items.length); place(); mark(0);
+        if (take1) { take1 = false; if (items[0]) take(items[0]); }
       }).catch(oops);
     }
-    inp.addEventListener("input", debounce(function () { ask(); }, 120));
+    var typed = debounce(function () { if (document.activeElement === inp && inp.value.trim() !== got) ask(); }, 120);
+    inp.addEventListener("input", function () { take1 = false; typed(); });
     inp.addEventListener("focus", function () { ask(); });
     inp.addEventListener("click", function () { if (!items.length) ask(); });
     inp.addEventListener("blur", shut);
     inp.addEventListener("keydown", function (e) {
       if (e.key === "ArrowDown" || e.key === "ArrowUp") {
         if (e.key === "ArrowDown" && at >= shown - 1) grow();
-        mark(e.key === "ArrowDown" ? (at + 1) % (shown || 1) : (at + shown - 1) % (shown || 1)); e.preventDefault();
-      } else if (e.key === "Enter" && items[at]) { take(items[at]); e.preventDefault(); e.stopPropagation(); }
+        mark(e.key === "ArrowDown" ? (at + 1) % (shown || 1) : (at + shown - 1) % (shown || 1)); moved = true; e.preventDefault();
+      } else if (e.key === "Enter" || e.key === "Tab" && !e.shiftKey && (inp.value.trim() || moved)) {
+        if (e.isComposing || e.ctrlKey || e.altKey || e.metaKey) return;
+        if (inp.value.trim() !== got) { take1 = true; ask(); }                 // typed faster than the list came: take the first one when it is there
+        else if (items[at]) take(items[at]);
+        else return;
+        e.preventDefault(); e.stopPropagation();
+      }
       else if (e.key === "Escape") { inp.blur(); e.stopPropagation(); }
     });
     return box;
@@ -253,7 +265,7 @@
   /* All performers, the most used first. waiting: those with the most open suggestions first, and how many. */
   function people(q, from, waiting) {
     return api("people", { q: q, skip: from || 0, n: 100, waiting: waiting === true }).then(function (r) {
-      var l = r.list.map(function (p) { return { id: p.id, name: p.name, note: waiting === true && p.open ? T(num(p.open) + " open", num(p.open) + " offen") : num(p.used) }; });
+      var l = r.list.map(function (p) { return { id: p.id, name: p.name, face: p.id, note: waiting === true && p.open ? T(num(p.open) + " open", num(p.open) + " offen") : num(p.used) }; });
       l.more = r.list.length === 100;
       return l;
     });
@@ -330,15 +342,59 @@
     return img;
   }
   function face(x, f, size) {
-    var b = f.box, w = Math.max(0.02, b[2] - b[0]), hh = Math.max(0.02, b[3] - b[1]), a = aspect(x);
+    if (x.kind === 1 && censored()) return null;
+    return cut(x.kind === 1 ? base() + "/api/frame?row=" + x.row + "&t=" + f.t : thumb(x), f.box, aspect(x), size);
+  }
+  /* A square around the face (box, in parts of the picture) out of a picture with the shape a (width / height). */
+  function cut(src, b, a, size) {
+    var w = Math.max(0.02, b[2] - b[0]), hh = Math.max(0.02, b[3] - b[1]);
     var side = Math.min(Math.max(w * a, hh) * 1.35, Math.max(a, 1)), half = side / 2, cx = (b[0] + b[2]) / 2 * a, cy = (b[1] + b[3]) / 2, k = size / side;
     if (side <= a) cx = Math.min(a - half, Math.max(half, cx));                 // stay inside of the picture
     if (side <= 1) cy = Math.min(1 - half, Math.max(half, cy));
-    if (x.kind === 1 && censored()) return null;
-    var src = x.kind === 1 ? base() + "/api/frame?row=" + x.row + "&t=" + f.t : thumb(x);
     return h("span", { class: "tgr-face", style: "width:" + size + "px;height:" + size + "px;background-image:url('" + src + "');background-size:" + a * k + "px " + k + "px;background-position:" +
       (size / 2 - cx * k) + "px " + (size / 2 - cy * k) + "px" });
   }
+
+  /* What a performer looks like: asked for when it comes into view, several at once, and kept for ten minutes. */
+  var looks = {}, lookFor = [], lookEye = null;
+  function look(id) {
+    var l = looks[id];
+    if (l && Date.now() - l.at < 600000) return l;
+    l = looks[id] = { at: Date.now(), done: false, d: null, wait: [] };
+    if (!lookFor.length) setTimeout(function () {
+      var ids = lookFor;
+      lookFor = [];
+      api("persons.looks", { ids: ids.map(function (x) { return x[0]; }) }).then(function (r) { ids.forEach(function (x) { arrived(x[1], r.looks[x[0]]); }); })
+        .catch(function () { ids.forEach(function (x) { if (looks[x[0]] === x[1]) delete looks[x[0]]; }); });       // asked again the next time
+    }, 30);
+    lookFor.push([id, l]);
+    return l;
+  }
+  function arrived(l, d) {
+    function end() { l.done = true; l.wait.forEach(function (f) { f(l); }); l.wait = []; }
+    if (!d || !d.img) { l.d = d || null; return end(); }
+    d.img = d.img.replace(/'/g, "%27");
+    var i = new Image();                                       // its shape is needed to cut out the face
+    i.onload = function () { l.d = d; l.a = i.naturalWidth / i.naturalHeight || 0.67; end(); };
+    i.onerror = end;
+    i.src = d.img;
+  }
+  function mug(id, size) {
+    var el = h("span", { class: "tgr-mug", style: "width:" + size + "px;height:" + size + "px;font-size:" + Math.round(size * 0.5) + "px", "aria-hidden": "true" }, icon("User", "?"));
+    function fill(l) {
+      var d = l.d, f = d && (!d.img ? face(d, d, size) : d.box ? cut(d.img, d.box, l.a, size) : h("span", { class: "tgr-face whole", style: "background-image:url('" + d.img + "')" }));
+      if (f) clear(el).appendChild(f);
+    }
+    function want() { var l = look(id); if (l.done) fill(l); else l.wait.push(fill); }
+    if (!id) return el;
+    if (looks[id] && looks[id].done || !window.IntersectionObserver) { want(); return el; }
+    if (!lookEye) lookEye = new IntersectionObserver(function (l) { l.forEach(function (e) { if (e.isIntersecting) { lookEye.unobserve(e.target); e.target._want(); } }); }, { rootMargin: "200px" });
+    el._want = want;
+    lookEye.observe(el);
+    return el;
+  }
+  /* A chosen performer. A click takes the choice back. */
+  function whoChip(p, onclick) { return h("button", { class: "tgr-chip who", title: T("Remove", "Entfernen"), onclick: onclick }, mug(p.id, 44), h("span", null, p.name, " ✕")); }
 
   // ------------------------------------------------------------ Stash's saved filters, the same for batch and single
   var QUICK = function () {
@@ -643,7 +699,7 @@
   function closePop() { if (S.pop) { S.pop.remove(); S.pop = null; } }
   function openWho(x, el) {
     closePop();
-    var p = S.pop = h("div", { class: "tgr-pop", onclick: function (e) { e.stopPropagation(); } }), w = x.who;
+    var p = S.pop = h("div", { class: "tgr-pop", onclick: function (e) { e.stopPropagation(); } }), w = x.who, secs = p.appendChild(h("div", { class: "tgr-secs" }));
     async function send(o) {
       closePop();
       try {
@@ -654,20 +710,25 @@
       } catch (e) { oops(e); }
     }
     w.has.forEach(function (k) {
-      p.appendChild(h("div", { class: "tgr-row2" }, h("b", { text: k.name }), h("span", { class: "tgr-dim" }, T("already in Stash", "schon in Stash")),
+      secs.appendChild(h("div", { class: "tgr-row2" }, mug(k.id, 64), h("b", { text: k.name }), h("span", { class: "tgr-dim" }, T("already in Stash", "schon in Stash")),
         h("button", { class: "tgr-b", onclick: function () { send({ drop: k.id }); } }, T("Remove", "Entfernen"))));
     });
     var replace = w.has.length === 1 ? { drop: w.has[0].id } : {};
     w.faces.forEach(function (f) {
-      var c = h("div", { class: "tgr-cands" }), sec = h("div", { class: "tgr-sec" }, h("div", { class: "tgr-row2" }, face(x, f, 54), h("span", { class: "tgr-dim" }, w.has.length ? T("Somebody else?", "Jemand anderes?") : T("Who is it?", "Wer ist das?"))), c);
-      p.appendChild(sec);
+      var c = h("div", { class: "tgr-cands" }), sec = h("div", { class: "tgr-sec" }, h("div", { class: "tgr-row2" }, face(x, f, 84), h("span", { class: "tgr-dim" }, w.has.length ? T("Somebody else?", "Jemand anderes?") : T("Who is it?", "Wer ist das?"))), c);
+      secs.appendChild(sec);
       candidates(c, f, 3, function (k) { send(Object.assign({ yes: k.id, face: f.face }, replace)); }, function (k) { send({ no: k.id, face: f.face }); });
     });
     p.appendChild(picker(w.faces.length ? T("Another name …", "Anderer Name …") : T("Add a name …", "Name hinzufügen …"), people, function (k) { send(Object.assign({ yes: k.id, face: w.faces.length === 1 ? w.faces[0].face : null }, replace)); }));
     document.body.appendChild(p);
-    var r = el.getBoundingClientRect(), W = p.offsetWidth, H = p.offsetHeight;
-    p.style.left = Math.max(8, Math.min(window.innerWidth - W - 8, r.left)) + "px";
-    p.style.top = Math.max(8, Math.min(window.innerHeight - H - 8, r.bottom - H - 34)) + "px";
+    var r = el.getBoundingClientRect();
+    function put() {
+      var W = p.offsetWidth, H = p.offsetHeight;
+      p.style.left = Math.max(8, Math.min(window.innerWidth - W - 8, r.left)) + "px";
+      p.style.top = Math.max(8, Math.min(window.innerHeight - H - 8, r.bottom - H - 34)) + "px";
+    }
+    put();
+    if (window.ResizeObserver) new ResizeObserver(put).observe(p);                // more candidates: it grows, and stays on the screen
   }
   /* Three candidates and "show more", used in the grid and in single mode. */
   function candidates(box, f, n, onpick, onno, picked) {
@@ -676,7 +737,7 @@
       clear(box);
       list.slice(0, n).forEach(function (k) {
         var on = picked && picked() === k.id;
-        box.appendChild(h("span", { class: "tgr-cand" + (on ? " on" : "") }, h("button", { onclick: function () { onpick(k); }, "aria-pressed": picked ? String(!!on) : null }, on ? "✓ " : "", k.name, " ", h("small", { text: (k.p < 1 ? "<1" : pc(k.p)) + " %" })),
+        box.appendChild(h("span", { class: "tgr-cand card" + (on ? " on" : "") }, h("button", { onclick: function () { onpick(k); }, "aria-pressed": picked ? String(!!on) : null }, mug(k.id, 84), h("span", { class: "nm" }, on ? "✓ " : "", k.name), h("small", { text: (k.p < 1 ? "<1" : pc(k.p)) + " %" })),
           onno && k.p >= 20 && h("button", { class: "x", title: T("Not this person", "Nicht diese Person"), onclick: function () { onno(k); } }, "✕")));
       });
       if (!list.length) box.appendChild(h("span", { class: "tgr-dim" }, T("No similar performer.", "Kein ähnlicher Darsteller.")));
@@ -698,10 +759,10 @@
     if (old && !f.tags.length && !f.perf) return parts.check.page(box);
     box.appendChild(h("div", { class: "tgr-bar" },
       old ? field(T("Already in Stash, and the AI doubts it", "Schon in Stash, und die KI zweifelt"), h("div", { class: "tgr-chips" }, h("button", { class: "tgr-b", onclick: function () { setF({ tags: [], perf: null }); go("check"); } }, "‹ ", T("All tags", "Alle Tags")),
-        h("b", { class: "tgr-what" }, f.perf ? f.perf.name : tagName(f.tags[0]))), "grow") : field(f.tags.length + (f.perf ? 1 : 0) > 1 ? T("Tags and name (all of them must fit)", "Tags und Name (alle müssen passen)") : T("Tags and performer", "Tags und Darsteller"),
+        f.perf && mug(f.perf.id, 44), h("b", { class: "tgr-what" }, f.perf ? f.perf.name : tagName(f.tags[0]))), "grow") : field(f.tags.length + (f.perf ? 1 : 0) > 1 ? T("Tags and name (all of them must fit)", "Tags und Name (alle müssen passen)") : T("Tags and performer", "Tags und Darsteller"),
         h("div", { class: "tgr-chips" }, f.tags.map(function (t, i) {
           return [i > 0 && h("span", { class: "tgr-and" }, T("AND", "UND")), h("button", { class: "tgr-chip", title: T("Remove", "Entfernen"), onclick: function () { setF({ tags: f.tags.filter(function (y) { return y !== t; }) }); } }, tagName(t), " ✕")];
-        }), f.perf && [f.tags.length > 0 && h("span", { class: "tgr-and" }, T("AND", "UND")), h("button", { class: "tgr-chip who", title: T("Remove", "Entfernen"), onclick: function () { setF({ perf: null }); } }, f.perf.name, " ✕")],
+        }), f.perf && [f.tags.length > 0 && h("span", { class: "tgr-and" }, T("AND", "UND")), whoChip(f.perf, function () { setF({ perf: null }); })],
           picker(T("+ tag", "+ Tag"), function (q) { return search(on.filter(function (t) { return f.tags.indexOf(t.id) < 0; }), q); }, function (t) { setF({ tags: f.tags.concat([t.id]) }); }),
           !f.perf && picker(T("+ performer", "+ Darsteller"), function (q, from) { return people(q, from, true); }, function (p) { setF({ perf: { id: p.id, name: p.name } }); })), "grow"),
       field(T("Only what matches", "Nur was passt zu"), filterField(S.filter, setFilter)),
@@ -967,7 +1028,7 @@
     box.appendChild(h("div", { class: "tgr-bar" }, field(T("Which one comes next", "Was kommt als Nächstes"), select(o.order, ORDERS(), function (v) { S.oseed = Math.floor(Math.random() * 1e6); setO({ order: v }, true); })),
       field(T("Show", "Zeigen"), select(o.kind, [["", T("pictures + scenes", "Bilder + Szenen")], ["0", T("pictures", "Bilder")], ["1", T("scenes", "Szenen")]], function (v) { setO({ kind: v }, true); })),
       field(T("Only with", "Nur mit"), h("div", { class: "tgr-chips" }, o.tag ? h("button", { class: "tgr-chip", onclick: function () { setO({ tag: null }, true); } }, o.tag.name, " ✕") : picker(T("tag …", "Tag …"), function (q) { return search(S.st.tags, q); }, function (t) { setO({ tag: { id: t.id, name: t.name } }, true); }),
-        o.perf ? h("button", { class: "tgr-chip who", onclick: function () { setO({ perf: null }, true); } }, o.perf.name, " ✕") : picker(T("performer …", "Darsteller …"), function (q, from) { return people(q, from, true); }, function (p) { setO({ perf: { id: p.id, name: p.name } }, true); }))),
+        o.perf ? whoChip(o.perf, function () { setO({ perf: null }, true); }) : picker(T("performer …", "Darsteller …"), function (q, from) { return people(q, from, true); }, function (p) { setO({ perf: { id: p.id, name: p.name } }, true); }))),
       field(T("Only what matches", "Nur was passt zu"), filterField(S.filter, setFilter)),
       field(T("Tags in the list", "Tags in der Liste"), select(o.most || "", [["", T("the likely ones", "die wahrscheinlichen")], ["10", "10"], ["20", "20"], ["30", "30"], ["50", "50"], ["100", "100"], ["all", T("all", "alle")]], relist)),
       h("span", { class: "grow" }), h("span", { class: "tgr-dim self" }, S.left ? T(num(S.left) + " to look at", num(S.left) + " anzusehen") : "")));
@@ -1046,11 +1107,11 @@
   function drawNames(x) {
     var box = h("div", { class: "tgr-names" });
     x.who.has.forEach(function (p) {
-      box.appendChild(h("div", { class: "tgr-row2" }, h("span", { class: "tgr-lab" }, T("Performer", "Darsteller")), h("b", { text: p.name }), h("span", { class: "tgr-dim" }, T("already in Stash", "schon in Stash")),
+      box.appendChild(h("div", { class: "tgr-row2" }, h("span", { class: "tgr-lab" }, T("Performer", "Darsteller")), mug(p.id, 64), h("b", { text: p.name }), h("span", { class: "tgr-dim" }, T("already in Stash", "schon in Stash")),
         h("button", { class: "tgr-b link", onclick: async function () { try { var r = await api("person", { rows: rowsOf(x), drop: p.id }); say(r.removed ? T("Removed.", "Entfernt.") : "", true); loadOne(x.row); } catch (e) { oops(e); } } }, T("wrong, remove", "falsch, entfernen"))));
     });
     x.who.faces.filter(function (f) { return !f.perf; }).forEach(function (f) {
-      var pick = S.who[f.face], best = f.cand[0], row = h("div", { class: "tgr-row2" }, face(x, f, 46), h("span", { class: "tgr-lab" }, T("Performer", "Darsteller")));
+      var pick = S.who[f.face], best = f.cand[0], row = h("div", { class: "tgr-row2" }, face(x, f, 84), h("span", { class: "tgr-lab" }, T("Performer", "Darsteller")));
       function choose(k) {
         var was = S.who[f.face];
         if (was === k.id) { S.who[f.face] = null; S.off[f.face + ":" + k.id] = true; } else { S.who[f.face] = k.id; f.named = k; delete S.off[f.face + ":" + k.id]; }
@@ -1058,7 +1119,7 @@
       }
       if (pick) {
         var k = f.cand.concat(f.named ? [f.named] : []).find(function (c) { return c.id === pick; }) || best;
-        row.appendChild(h("span", { class: "tgr-cand on big" }, h("button", { "aria-pressed": "true", onclick: function () { choose(k); } }, "✓ ", k.name, k.p !== undefined && h("small", { text: " " + pc(k.p) + " %" }))));
+        row.appendChild(h("span", { class: "tgr-cand on big" }, h("button", { "aria-pressed": "true", onclick: function () { choose(k); } }, mug(k.id, 84), "✓ ", k.name, k.p !== undefined && h("small", { text: " " + pc(k.p) + " %" }))));
       } else {
         var c = h("div", { class: "tgr-cands" });
         candidates(c, f, S.more[f.face] || 3, choose, null, function () { return S.who[f.face]; });
@@ -1069,7 +1130,7 @@
       box.appendChild(row);
     });
     if (!x.who.faces.length) box.appendChild(h("div", { class: "tgr-row2" }, h("span", { class: "tgr-lab" }, T("Performer", "Darsteller")), !x.who.has.length && h("span", { class: "tgr-dim" }, T("no face found", "kein Gesicht gefunden")),
-      S.extra.map(function (p) { return h("button", { class: "tgr-chip who", onclick: function () { S.extra = S.extra.filter(function (y) { return y !== p; }); drawSide(); } }, p.name, " ✕"); }), picker(T("add a name …", "Name hinzufügen …"), people, function (p) { S.extra.push(p); drawSide(); })));
+      S.extra.map(function (p) { return whoChip(p, function () { S.extra = S.extra.filter(function (y) { return y !== p; }); drawSide(); }); }), picker(T("add a name …", "Name hinzufügen …"), people, function (p) { S.extra.push(p); drawSide(); })));
     return box;
   }
 
@@ -1340,7 +1401,7 @@
   var kit = {
     S: S, h: h, add: add, clear: clear, icon: icon, T: T, num: num, pc: pc, many: many, mmss: mmss, dur: dur, clockTime: clockTime, store: store, debounce: debounce, api: api, base: base, configure: configure, oops: oops, say: say,
     select: select, field: field, picker: picker, people: people, search: search, has: has, range: range, dialog: dialog, closeDialog: closeDialog, lasts: lasts,
-    thumb: thumb, link: link, still: still, picture: picture, aspect: aspect, zoom: zoom, media: media, face: face, censored: censored, preview: preview, whoLabel: whoLabel,
+    thumb: thumb, link: link, still: still, picture: picture, aspect: aspect, zoom: zoom, media: media, face: face, mug: mug, whoChip: whoChip, censored: censored, preview: preview, whoLabel: whoLabel,
     keysOf: keysOf, filterNote: filterNote, filters: function () { return filterField(S.filter, setFilter); }, setFilter: setFilter, tagName: tagName,
     startJob: startJob, takeBack: takeBack, undoButton: undoButton, refresh: refresh, render: render, go: go,
     draw: function (tab) { if (S.tab === tab) render(); },

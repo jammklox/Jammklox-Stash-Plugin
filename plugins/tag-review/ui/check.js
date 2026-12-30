@@ -14,7 +14,7 @@
     return h("table", { class: "tgr-table" }, h("thead", null, h("tr", null, [[who ? T("Performer", "Darsteller") : "Tag"], [T("In Stash", "In Stash"), 1], [T("Doubtful", "Zweifelhaft"), 1, T("The AI gives less than 20 %.", "Die KI gibt weniger als 20 %.")],
       [T("AI finds again", "KI findet wieder"), 1, T("Of your own ones, the AI would have found this share itself. If it is low, its doubts mean little.", "Diesen Anteil deiner eigenen hätte die KI selbst gefunden. Ist er klein, bedeuten ihre Zweifel wenig.")], [""]].map(function (c) { return h("th", { class: c[1] ? "tgr-n" : null, title: c[2], text: c[0] }); }))),
       h("tbody", null, l.map(function (x) {
-        return h("tr", null, h("td", null, h("b", { text: x.name })), h("td", { class: "tgr-n" }, num(x.own)), h("td", { class: "tgr-n" }, num(x.doubt)), h("td", { class: "tgr-n" + (x.again < 50 ? " tgr-warn" : "") }, x.again + " %"),
+        return h("tr", null, h("td", null, who ? h("span", { class: "tgr-named" }, kit.mug(x.id, 48), h("b", { text: x.name })) : h("b", { text: x.name })), h("td", { class: "tgr-n" }, num(x.own)), h("td", { class: "tgr-n" }, num(x.doubt)), h("td", { class: "tgr-n" + (x.again < 50 ? " tgr-warn" : "") }, x.again + " %"),
           h("td", null, h("button", { class: "tgr-b", onclick: function () { kit.check(who ? { perf: { id: x.id, name: x.name } } : { tags: [x.id] }); } }, T("Check", "Prüfen"))));
       })));
   }

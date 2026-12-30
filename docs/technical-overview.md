@@ -364,6 +364,7 @@ Stash sends all page files as one script, in the order of the yml. Each part add
 - **"Not ticked" with several tags goes to `not_all`**, never to `answers`. Other suggestions of a picture are never confirmed on the way. "Accept the rest" (`src='rest'`) never trains.
 - **Items with a "leave out" tag** get no fingerprint, face or description, and performers on them are `private`: no reference, never a candidate. This also holds for items that had been scanned before they got the tag. New lists go through `Persons.visible()`. A map tile is kept under the items it shows, so a tile with a picture that has become private is never used again.
 - **Pictures that the service makes itself** (video frames, map tiles) are refused while Beta Safe's cookie is set, because they would bypass its censoring. The page then shows dots instead.
+- **Faces beside names** (`mug()` in `tag-review.js`) come from `Persons.looks()`: the profile picture and the place of the face in it (`perfs.ref_box`, noted by the scanner together with the reference), otherwise a good scanned face. The page cuts it out itself, so the pictures come from Stash and Beta Safe can censor them. `ref_box` is NULL after the update from 0.4; only a scan fills these in (`missing_references(True)`), so that new profile pictures do not wait behind them.
 - **JoyTag is split** (`models.split_joytag`): the scan stores its last layer (768 numbers), the 5,813 labels are one matrix product away. A new tag needs no new scan.
 
 ### Honest percentages

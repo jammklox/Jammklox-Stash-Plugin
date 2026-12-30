@@ -33,7 +33,7 @@
     var el = h("div", { class: "tgr-card2", "data-row": x.row }), chips = h("div", { class: "tgr-chips" });
     function paint() {
       kit.clear(chips);
-      x.who.has.forEach(function (p) { chips.appendChild(h("span", { class: "tgr-fact" }, p.name)); });
+      x.who.has.forEach(function (p) { chips.appendChild(h("span", { class: "tgr-fact" }, kit.mug(p.id, 44), p.name)); });
       x.who.faces.filter(function (f) { return !f.perf; }).forEach(function (f) {
         var on = who[x.row][f.face], c = on || f.cand[0];
         if (!c || (!on && c.p < 30)) return;
@@ -42,12 +42,12 @@
           else if (f.cand[0] && f.cand[0].p >= 75) who[x.row][f.face] = null;      // it was ticked at the start: this counts as "no"
           else delete who[x.row][f.face];
           paint(); paintFoot();
-        } }, kit.face(x, f, 24), " ", c.name, c.p !== undefined && h("small", { text: " " + kit.pc(c.p) + " %" })));
+        } }, kit.face(x, f, 56), kit.mug(c.id, 56), c.name, c.p !== undefined && h("small", { text: " " + kit.pc(c.p) + " %" })));
       });
       x.tags.concat(extra[x.row]).forEach(function (t) {
         var on = sel[x.row][key(t)];
         chips.appendChild(h("button", { class: "tgr-opt" + (on ? " on" : ""), "aria-pressed": String(!!on), onclick: function () { if (on) delete sel[x.row][key(t)]; else sel[x.row][key(t)] = true; paint(); paintFoot(); } },
-          t.name, t.p !== undefined && h("small", { text: " " + kit.pc(t.p) + " %" })));
+          t.perf && kit.mug(t.id, 56), t.name, t.p !== undefined && h("small", { text: " " + kit.pc(t.p) + " %" })));
       });
       x.has.forEach(function (n) { chips.appendChild(h("span", { class: "tgr-fact", title: T("already in Stash", "schon in Stash") }, n)); });
       if (!chips.children.length) chips.appendChild(h("span", { class: "tgr-dim" }, T("Nothing sure enough.", "Nichts sicher genug.")));
