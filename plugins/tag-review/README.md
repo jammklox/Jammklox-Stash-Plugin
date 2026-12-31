@@ -1,6 +1,6 @@
 # Tag Review for Stash
 
-Suggests tags, performers, markers, galleries and descriptions for your pictures and scenes, and makes confirming them quick. It runs completely on your own machine. **Nothing in Stash changes without your click**, and everything you save can be undone, also days later. Only deleting a picture cannot, so that always asks first.
+Suggests tags, performers, markers, galleries and descriptions for your pictures and scenes, and makes confirming them quick. It runs completely on your own machine. **Nothing in Stash changes without your click**, and everything you save can be undone, also days later. It can also make [funscripts](#funscripts) for the scenes you choose. Only deleting a picture cannot, so that always asks first.
 
 The page **Tag Review** in Stash's menu has these tabs:
 
@@ -16,10 +16,11 @@ The page **Tag Review** in Stash's menu has these tabs:
 | [Check](#check) | tags and names you have set, and the AI doubts |
 | [Map](#map) | your whole library as a map: similar pictures are neighbours, and you can tag an area at once |
 | Search | find pictures by their [description](#descriptions-optional) |
+| [Funscripts](#funscripts) | scripts for chosen scenes, made at night: the queue and its times |
 | [Tags](#tags), [Statistics](#statistics) | what the AI looks for, how often it is right, what it has learned from you |
 | [Scan & rules](#scan) | scanning, private people, and everything that was saved |
 
-It also adds a [color filter](#color-filter) to the sidebar of Stash's own **Images** and **Scenes** pages.
+It also adds a [color filter](#color-filter) to the sidebar of Stash's own **Images** and **Scenes** pages, *Create funscripts…* to the menu of the scene lists, and the tab *Funscript* to the page of every scene.
 
 **U** takes back the last step on every tab. If that step was made before you opened the page, it asks first. Older steps can be taken back one by one under *Scan & rules*.
 
@@ -50,7 +51,7 @@ Browser (Stash page "Tag Review") ──► Tag Review service (:9996) ──►
 
 After an update of the plugin in Stash, the service notices the new version and restarts itself.
 
-Needs Linux with systemd and Python 3.11 or newer. A processor with AVX2 (Intel from 2013, AMD from 2015) is recommended. A graphics card with Vulkan (also an old AMD one) makes scanning several times faster. The service tests at the start whether the card gives the same results as the processor, and uses it only then.
+Needs Linux with systemd and Python 3.11 or newer. A processor with AVX2 (Intel from 2013, AMD from 2015) is recommended. A graphics card with Vulkan (also an old AMD one) makes scanning several times faster. The service tests at the start whether the card gives the same results as the processor, and uses it only then. [Funscripts](#funscripts) need such a card, and `ffmpeg`. `setup.sh` installs `ffmpeg`; if you installed the service before version 0.11 and do not have it yet: `sudo apt install ffmpeg`.
 
 **Faces and names.** Wherever you choose a performer or the AI suggests one, their face stands next to the name. It is cut out of their picture in Stash. If there is none, a scanned face of theirs is used. Faces with square corners show the performer, round ones come from the picture you are looking at. In the lists of tags and performers, **Enter** or **Tab** takes the marked entry.
 
@@ -213,6 +214,41 @@ It works together with all other filters and can be saved like them. Such a save
 - Pictures with a "leave out" tag are found too. Their colors are counted, nothing else.
 - Nothing is written to Stash. The label above the list says *custom field*, because that is the kind of condition Stash can keep for a plugin.
 
+## Funscripts
+
+A funscript is a small file that tells a stroker when to move and how far. Tag Review can make one from the picture alone: it watches the video, finds the movement and writes `<name of the video>.funscript` next to it. There is nothing to confirm. Stash finds the script at once and draws its heatmap.
+
+**Choose scenes**
+
+- **Several:** select them on Stash's *Scenes* page, then **…** → **Create funscripts…**. It says how long the work will take and which ones are left out.
+- **One:** the tab **Funscript** on the scene's page.
+
+**When it works.** It needs the graphics card for hours, so it works at night: from 1:00 to 7:00, and only while nobody is viewing Stash. The tab *Funscripts* changes that, and *Start now* does not wait. A scene that is not finished in the morning goes on the next night where it was. Scripts and scans never run at the same time: in its hours a scan makes a pause.
+
+**When the queue is empty**, it can go on by itself with scenes that match a [filter](#saved-filters), for example "rating 80 or more, no script yet", the newest, most viewed or shortest first. Without a filter the night ends with the queue.
+
+**How long?** Our estimate is 6 to 10 minutes of work per minute of video on a graphics card from 2015. It has not been measured yet: after your first scene the page shows what your card really needs.
+
+**The result** is on the scene's page:
+
+- Above: how fast it moves in the whole video. Click to go there. Below: the ten seconds around the player's position.
+- The percentage is the AI's own guess how well its script agrees with one made by hand. Parts below 50 % are marked in orange. Take a look at these first.
+- **Timing** moves everything by 20 or 100 milliseconds, if your device or player is always a little early or late.
+- **Make it again …** and **Delete …**. Deleting removes the script, never the video.
+
+**VR** works too: 180° and 360°, two pictures side by side or one above the other, and fisheye. Tag Review recognizes most of them by name, size and what the file says about itself. It looks around in the video and chooses the direction in which the AI is surest. If it looks at the wrong place, open *Make it again …* → *I set it* and turn the picture until the action is inside.
+
+Good to know:
+
+- **It is a machine's guess.** It has learned almost only from wide videos, so upright ones are weaker. It writes one axis: up and down.
+- **Scripts by others are safe.** If there is a script that Tag Review has not made, or that somebody has edited since, it is never replaced and never deleted.
+- **Stash has to be allowed to write** into the folder of the video.
+- The first time, 280 MB of models are downloaded from GitHub. Then the graphics card has to give the same results as the processor for this model too. Otherwise the tab says so and nothing is made.
+- While a scene is in work, it needs about 6 GB of free space in `/var/lib/tag-review` per hour of video.
+- **Playing:** Stash itself plays scripts only on The Handy. Other devices need a player that looks for the script next to the video.
+
+The work is done by the models of [GoblinScript](https://github.com/ofs69/GoblinScript).
+
 ## Scan
 
 - **New imports** are looked at by themselves, see [Inbox](#inbox). A scan is for everything else.
@@ -246,7 +282,7 @@ A small language model (Qwen3.5 2B, run by llama.cpp) writes two or three senten
 
 ## What it never does
 
-- It never tags, names, marks or creates anything by itself. It only proposes.
+- It never tags, names, marks or creates anything by itself. It only proposes. The one exception is up to you: with a filter for the nights it makes [funscripts](#funscripts) by itself.
 - It never suggests tags about **minors or youth** ("Teen", "Schoolgirl"). Tags about somebody's age, origin or family, about who somebody is ("MILF", "Asian", "Girlfriend"), about how a picture came about ("Candid") or about files ("4K") are suggested only if you [allow](#tags) them or switch their word off. The AI judges by looks alone, so it is often wrong there.
 - Under **Rules** you can name tags for **private people**. Everything with such a tag is left out completely: no suggestions, no names, no descriptions. Performers who appear there are never suggested.
 - Under **Rules** you can also choose by **gender** (men, trans, no gender set, women, intersex and non-binary), with two switches that do not depend on each other:
@@ -254,7 +290,7 @@ A small language model (Qwen3.5 2B, run by llama.cpp) writes two or three senten
   - *Hide their pictures*: every picture and scene that has one of them in Stash, or in which the AI recognizes one, is gone from all tabs, also if somebody else is in it.
 
   The gender is the one set in Stash. The AI does not guess it from a face, so people it does not recognize still show up. Scans go on as before, and nothing in Stash changes.
-- It sends nothing to the internet. The models are downloaded once by `setup.sh`.
+- It sends nothing to the internet. The models are downloaded once by `setup.sh`, those for funscripts when you make the first one.
 
 ## Good to know
 
@@ -266,4 +302,4 @@ A small language model (Qwen3.5 2B, run by llama.cpp) writes two or three senten
 - **Is port 9996 safe?** It answers only browsers that are logged in to Stash. If Stash has no login, it refuses public IP addresses, the same as Stash does. Do not forward it to the internet.
 - Logs: `journalctl -u tag-review -f`
 - Remove: `sudo bash ~/.stash/plugins/tag-review/setup.sh --uninstall` (`--purge` also deletes the data).
-- The face models (InsightFace *buffalo_l*) are free for **non-commercial use only**. Recognition can be switched off under *Rules*. The other models: SigLIP 2, JoyTag and Qwen3.5 (Apache 2.0).
+- The face models (InsightFace *buffalo_l*) are free for **non-commercial use only**. Recognition can be switched off under *Rules*. The other models: SigLIP 2, JoyTag and Qwen3.5 (Apache 2.0), GoblinScript, V-JEPA 2.1 and TransNetV2 (MIT).

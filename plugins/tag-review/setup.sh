@@ -98,6 +98,7 @@ say "port          : $PORT"
 # ---------------------------------------------------------------- packages
 NEED=""
 python3 -c "import ensurepip, venv" 2>/dev/null || NEED="$NEED python3-venv"
+command -v ffmpeg >/dev/null && command -v ffprobe >/dev/null || NEED="$NEED ffmpeg"      # only for the funscripts
 ldconfig -p | grep -q 'libgomp\.so\.1' || NEED="$NEED libgomp1"
 GROUPS_=""
 if ls /dev/dri/renderD* >/dev/null 2>&1; then                  # a graphics card makes scanning several times faster

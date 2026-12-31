@@ -20,6 +20,7 @@ from .check import Check
 from .colors import Colors
 from .feats import SIG, Feats
 from .filters import Filters
+from .funscript import Funscripts
 from .galleries import Galleries
 from .inbox import Inbox
 from .made import Maker
@@ -84,6 +85,7 @@ class Service:
         self.inbox, self.markers = Inbox(self), Markers(self)
         self.near, self.galleries, self.atlas, self.swipe = Near(self), Galleries(self), Atlas(self), Swipe(self)
         self.colors = self.filters.colors = Colors(self)
+        self.funscript = Funscripts(self)
         self.calc = ThreadPoolExecutor(1)                              # the map and the sets: minutes, one after the other
         self.filters.local.update({"=inbox": self.inbox.ids, "=faceless": self.persons.waiting, "=map": self.atlas.ids})
         self.done = {k: {r for (r,) in self.store.q("SELECT row FROM done WHERE what=?", (k,))} for k in ("inbox", "markers", "sets")}      # dealt with there
@@ -105,7 +107,7 @@ class Service:
     async def start(self):
         await self.stash.open()
         self.describer = describe.Describer(self.cfg, self.stash.http)
-        self.tasks = [asyncio.create_task(t) for t in (self._boot(), self._learn_loop(), self.colors.run())]
+        self.tasks = [asyncio.create_task(t) for t in (self._boot(), self._learn_loop(), self.colors.run(), self.funscript.run())]
 
     async def stop(self):
         self.galleries.work.ended = self.atlas.work.ended = True
@@ -113,6 +115,7 @@ class Service:
             await asyncio.wait_for(self.end_job(), 45)              # the part it is working on is finished, never half of it
         except Exception as exc:  # noqa: BLE001
             log.warning("a long save did not end in time: %r", exc)
+        await self.funscript.close()
         for t in self.tasks:
             t.cancel()
         self.colors.close()
@@ -486,7 +489,11 @@ class Service:
         if not await self.scan.lend():
             raise ValueError("busy: the scan is using the graphics card")
         d.until = time.time() + describe.KEEP
-        await d.start(self.store.get("device") != "cpu")
+        await self.funscript.room("text")
+        try:
+            await d.start(self.store.get("device") != "cpu")
+        finally:
+            self.funscript.guests.discard("text")                      # from here on the describer itself says that it is running
         d.asked += 1
         try:
             text = await self.describe_row(row, yes, no, size=size, again=again)
@@ -1001,7 +1008,7 @@ class Service:
         out.update(ready=b.ready, busy=self.busy, sync=self.sync_state, scan=self.scan.status(), settings=self.settings, viewer=self.viewer.active(),
                    undo=u and {"id": u[0], "label": u[1], "ts": u[2]}, faces=self.people.F, describer=self.describer.available(),
                    describer_fast=self.store.get("device") != "cpu",
-                   inbox=self.inbox.count() if b.ready else None, private=sum(v["private"] for v in self.people.info.values()),
+                   inbox=self.inbox.count() if b.ready else None, funscript=self.funscript.brief(), private=sum(v["private"] for v in self.people.info.values()),
                    genders=dict(Counter(gender(v["gender"]) for v in self.people.info.values())), words=dict(recipes.WORDS, fixed=recipes.FIXED), job=self.job, slow_by=self.slow_by, pace=round(self.pace, 3))
         w = dict(self.store.q("SELECT written, COUNT(*) FROM descs GROUP BY written"))
         out.update(descs=sum(w.values()), descs_open=w.get(0, 0), descs_in=w.get(1, 0))

@@ -1,19 +1,19 @@
 /* Tag Review - uses the whole width (16:9 and 21:9), colors follow Stash's dark theme. */
-.tgr-root, .tgr-dark, .tgr-pop, .tgr-toast {
+.tgr-root, .tgr-dark, .tgr-pop, .tgr-toast, .tgr-fs {
   --tgr-panel: #30404d; --tgr-panel2: #394b59; --tgr-line: #4a5f6f; --tgr-dim: #a7b6c2;
   --tgr-blue: #48aff0; --tgr-ok: #15b371; --tgr-no: #ff7373; --tgr-warn: #ffb366;
   color: #f5f8fa; font-size: 0.95rem; line-height: 1.4;
 }
 .tgr-root { display: flex; flex-direction: column; min-height: calc(100vh - var(--top, 60px) - var(--bottom, 0px) - 1rem); padding: 0 0.75rem; }
-.tgr-root *, .tgr-dark *, .tgr-pop *, .tgr-toast * { box-sizing: border-box; }
+.tgr-root *, .tgr-dark *, .tgr-pop *, .tgr-toast *, .tgr-fs * { box-sizing: border-box; }
 .tgr-root .grow, .tgr-hist2 .grow { flex: 1 1 auto; }
-.tgr-root .self { align-self: center; margin: 0; }
+.tgr-root .self, .tgr-fs .self { align-self: center; margin: 0; }
 .tgr-dim { color: var(--tgr-dim); }
 .tgr-warn { color: var(--tgr-warn); }
 .tgr-body { display: flex; flex-direction: column; flex: 1 1 auto; min-height: 0; }
 
 /* controls */
-.tgr-root button, .tgr-dark button, .tgr-pop button, .tgr-toast button { font: inherit; color: inherit; cursor: pointer; }
+.tgr-root button, .tgr-dark button, .tgr-pop button, .tgr-toast button, .tgr-fs button { font: inherit; color: inherit; cursor: pointer; }
 .tgr-b { background: var(--tgr-panel2); border: 1px solid var(--tgr-line); border-radius: 6px; padding: 0.35rem 0.75rem; white-space: nowrap; }
 .tgr-b:hover:not(:disabled) { border-color: var(--tgr-blue); }
 .tgr-b:disabled { opacity: 0.45; cursor: default !important; }
@@ -24,11 +24,11 @@
 .tgr-b.link.tight { padding: 0 0.15rem; border: 0; }
 .tgr-b.link.left { align-self: flex-start; }
 .tgr-b.nm { white-space: normal; text-align: left; overflow-wrap: anywhere; }
-.tgr-root :focus-visible, .tgr-dark :focus-visible, .tgr-pop :focus-visible { outline: 2px solid var(--tgr-blue); outline-offset: 2px; }
+.tgr-root :focus-visible, .tgr-dark :focus-visible, .tgr-pop :focus-visible, .tgr-fs :focus-visible { outline: 2px solid var(--tgr-blue); outline-offset: 2px; }
 .tgr-in, .tgr-num { font: inherit; color: inherit; background: var(--tgr-panel2); border: 1px solid var(--tgr-line); border-radius: 6px; padding: 0.32rem 0.5rem; max-width: 100%; color-scheme: dark; }
 .tgr-in.full { width: 100%; }
-.tgr-root select.tgr-in { -webkit-appearance: none; appearance: none; padding-right: 1.6rem; cursor: pointer; background: var(--tgr-panel2) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6'%3E%3Cpath d='M0 0l5 6 5-6z' fill='%23a7b6c2'/%3E%3C/svg%3E") no-repeat right 0.55rem center; }
-.tgr-root select.tgr-in option { background: #30404d; }
+.tgr-root select.tgr-in, .tgr-fs select.tgr-in { -webkit-appearance: none; appearance: none; padding-right: 1.6rem; cursor: pointer; background: var(--tgr-panel2) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6'%3E%3Cpath d='M0 0l5 6 5-6z' fill='%23a7b6c2'/%3E%3C/svg%3E") no-repeat right 0.55rem center; }
+.tgr-root select.tgr-in option, .tgr-fs select.tgr-in option { background: #30404d; }
 .tgr-num { width: 3.6rem; text-align: right; padding: 0.15rem 0.3rem; }
 .tgr-num.w { width: 6rem; }
 .tgr-b kbd, .tgr-row kbd, .tgr-check kbd { background: #0005; border: 0; border-radius: 4px; padding: 0 0.35rem; font-size: 0.75rem; color: inherit; }
@@ -587,6 +587,31 @@ img.tgr-media { cursor: zoom-in; }
   .tgr-lanes { max-height: none; }
   .tgr-map.open { grid-template: minmax(0, 1fr) minmax(0, 1fr) / minmax(0, 1fr); }
   .tgr-map.open .tgr-mlegend { display: none; }
+}
+
+/* ---- funscripts: the tab, and the tab on a scene's page (.tgr-fs) */
+.tgr-fthumb { flex: none; width: 5.6rem; height: 3.15rem; border-radius: 4px; overflow: hidden; background: #10161a; }
+.tgr-fthumb img { width: 100%; height: 100%; object-fit: contain; }
+.tgr-fname { color: inherit; overflow-wrap: anywhere; }
+.tgr-body.funscripts .tgr-table { margin: 0 -0.7rem; width: calc(100% + 1.4rem); }
+.tgr-fadd .tgr-check { font-size: 0.95rem; color: inherit; display: flex; }
+.tgr-fs { padding: 0.9rem 0.2rem; }
+.tgr-fs p { margin: 0 0 0.7rem; }
+.tgr-fs .tgr-chips { margin-bottom: 0.9rem; }
+.tgr-fs .tgr-chips .tgr-n { min-width: 4.2rem; text-align: center; }
+.tgr-fend { border-top: 1px solid var(--tgr-line); padding-top: 0.8rem; }
+.tgr-fcurve { display: flex; flex-direction: column; gap: 6px; margin-bottom: 0.8rem; }
+.tgr-fcurve canvas { display: block; width: 100%; background: #10161a; border-radius: 6px; }
+.tgr-fall { height: 64px; cursor: pointer; }
+.tgr-fnear { height: 150px; }
+.tgr-fview { display: block; width: 100%; max-width: 40rem; aspect-ratio: 16 / 9; background: #10161a; border-radius: 6px; margin-bottom: 0.6rem; }
+.tgr-fslide { display: grid; grid-template-columns: 1fr auto; max-width: 40rem; margin: 0 0 0.4rem; }
+.tgr-fslide input { grid-column: 1 / -1; width: 100%; accent-color: var(--tgr-blue); }
+.tgr-fslide output { color: var(--tgr-dim); font-variant-numeric: tabular-nums; }
+@media (max-width: 700px) {
+  .tgr-body.funscripts .tgr-table tr { display: flex; flex-wrap: wrap; align-items: center; border-bottom: 1px solid #ffffff14; }
+  .tgr-body.funscripts .tgr-table td { border: 0; padding: 0.25rem 0.5rem; }
+  .tgr-body.funscripts .tgr-table td:first-child { flex: 1 0 100%; }
 }
 
 /* ---- color filter in the sidebar of Stash's own lists (color-filter.js) */

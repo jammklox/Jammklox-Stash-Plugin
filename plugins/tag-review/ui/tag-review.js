@@ -1,6 +1,6 @@
 /* Tag Review - Stash UI (plain JS, no build step).
  * Page /tag-review: confirm suggested tags, names and descriptions in a grid or one by one, choose tags, search, scan.
- * The other tabs have files of their own (inbox.js, people.js, markers.js with player.js, galleries.js, map.js, swipe.js, stats.js).
+ * The other tabs have files of their own (inbox.js, people.js, markers.js with player.js, galleries.js, map.js, swipe.js, stats.js, funscripts.js).
  * color-filter.js is no tab: it adds a color filter to the sidebar of Stash's own lists.
  * Each adds a function to window.TagReviewParts that gets the helpers from here and returns { page, load, hide, key, ... }.
  * Stash sends all files as one script.
@@ -1261,7 +1261,7 @@
   // ------------------------------------------------------------ scan and settings
   async function loadHistory() { try { S.history = (await api("history")).list; if (S.tab === "scan") render(); } catch (e) { oops(e); } }
   var WHY = function (s) {
-    return { viewer: T("Paused, because somebody is viewing Stash", "Pause, weil gerade jemand Stash benutzt"), time: s.begin ? T("Waits until ", "Wartet bis ") + clockTime(s.begin) : T("The time was up", "Die Zeit war um"), profiles: T("Looks at the performers' profile pictures first", "Schaut zuerst die Profilbilder der Darsteller an") + (s.refs ? " (" + num(s.refs[0]) + " / " + num(s.refs[1]) + ")" : "") }[s.why] || s.why || "";
+    return { viewer: T("Paused, because somebody is viewing Stash", "Pause, weil gerade jemand Stash benutzt"), funscript: T("Paused, because a funscript is being made", "Pause, weil gerade ein Funscript entsteht"), time: s.begin ? T("Waits until ", "Wartet bis ") + clockTime(s.begin) : T("The time was up", "Die Zeit war um"), profiles: T("Looks at the performers' profile pictures first", "Schaut zuerst die Profilbilder der Darsteller an") + (s.refs ? " (" + num(s.refs[0]) + " / " + num(s.refs[1]) + ")" : "") }[s.why] || s.why || "";
   };
   function scanCard() {
     var s = (S.st && S.st.scan) || {}, run = ["running", "paused", "starting"].indexOf(s.state) >= 0, n = (s.done || 0) + (s.failed || 0), names = { running: T("Scanning", "Scannt"), paused: T("Paused", "Pause"), starting: T("Starting", "Startet"), done: T("Finished", "Fertig"), stopped: T("Stopped", "Gestoppt"), error: T("Stopped with an error", "Mit Fehler gestoppt"), idle: T("No scan running", "Kein Scan läuft") };
@@ -1367,7 +1367,7 @@
   var TABS = function () {
     return [[["inbox", T("Inbox", "Eingang")]], [["batch", T("Batch", "Viele")], ["single", T("Single", "Einzeln")], ["swipe", T("Swipe", "Wischen")]],
       [["people", T("People", "Personen")], ["markers", T("Markers", "Marker")], ["galleries", T("Galleries", "Galerien")], ["check", T("Check", "Kontrolle")]],
-      [["map", T("Map", "Karte")], ["find", T("Search", "Suche")]], [["tags", "Tags"], ["stats", T("Statistics", "Statistik")], ["scan", T("Scan & rules", "Scan & Regeln")]]];
+      [["map", T("Map", "Karte")], ["find", T("Search", "Suche")]], [["funscripts", "Funscripts"]], [["tags", "Tags"], ["stats", T("Statistics", "Statistik")], ["scan", T("Scan & rules", "Scan & Regeln")]]];
   };
   function tidy() {                                  // a tag that was switched off cannot stay chosen
     if (!S.st || !S.st.ready) return;
@@ -1393,12 +1393,13 @@
     each("hide");
     r.classList.toggle("tgr-fit", ["markers", "map", "swipe"].indexOf(S.tab) >= 0);       // these fill exactly one screen
     clear(r); S.grid = S.foot = S.hint = S.sideEl = S.textEl = S.badge = null;
-    var st = S.st, s = st && st.scan;
+    var st = S.st, s = st && st.scan, f = st && st.funscript;
     r.appendChild(h("div", { class: "tgr-head" }, h("b", { text: T("Tag Review", "Tag Review") }), h("div", { class: "tgr-tabs", role: "tablist" }, TABS().map(function (g) {
       return h("span", null, g.map(function (t) {
         return h("button", { role: "tab", "aria-selected": String(S.tab === t[0]), onclick: function () { go(t[0]); } }, t[1], t[0] === "inbox" && (S.badge = h("i", { class: "tgr-new", text: S.inbox && S.inbox.new ? num(S.inbox.new) : "" })));
       }));
-    })), st && st.learning && h("span", { class: "tgr-dim" }, T("learning …", "lernt …")), s && (s.state === "running" || s.state === "paused") && h("button", { class: "tgr-b link", onclick: function () { go("scan"); } }, (s.state === "running" ? T("scanning ", "scannt ") : T("scan paused ", "Scan pausiert ")) + num(s.done + s.failed) + " / " + num(s.total))));
+    })), st && st.learning && h("span", { class: "tgr-dim" }, T("learning …", "lernt …")), s && (s.state === "running" || s.state === "paused") && h("button", { class: "tgr-b link", onclick: function () { go("scan"); } }, (s.state === "running" ? T("scanning ", "scannt ") : T("scan paused ", "Scan pausiert ")) + num(s.done + s.failed) + " / " + num(s.total)),
+      f && f.working && h("button", { class: "tgr-b link", onclick: function () { go("funscripts"); } }, "Funscript" + (f.now && f.now.step === "read" ? " " + Math.floor(100 * f.now.share) + " %" : " …"))));
     bar = r.querySelector(".tgr-tabs"); bar.scrollLeft = left;
     if (S.tabAt !== S.tab && bar.scrollWidth > bar.clientWidth) {            // phone: the open tab comes into view
       var on = bar.querySelector('[aria-selected="true"]');
@@ -1466,7 +1467,7 @@
     S: S, h: h, add: add, clear: clear, icon: icon, T: T, num: num, pc: pc, many: many, mmss: mmss, dur: dur, clockTime: clockTime, store: store, debounce: debounce, api: api, base: base, configure: configure, oops: oops, say: say,
     select: select, field: field, picker: picker, people: people, search: search, has: has, range: range, dialog: dialog, closeDialog: closeDialog, lasts: lasts,
     thumb: thumb, link: link, still: still, picture: picture, aspect: aspect, zoom: zoom, media: media, face: face, mug: mug, whoChip: whoChip, censored: censored, preview: preview, whoLabel: whoLabel,
-    keysOf: keysOf, filterNote: filterNote, filters: function () { return filterField(S.filter, setFilter); }, setFilter: setFilter, tagName: tagName,
+    keysOf: keysOf, filterNote: filterNote, filterField: filterField, filters: function () { return filterField(S.filter, setFilter); }, setFilter: setFilter, tagName: tagName,
     startJob: startJob, takeBack: takeBack, undoButton: undoButton, refresh: refresh, render: render, go: go,
     draw: function (tab) { if (S.tab === tab) render(); },
     review: function (o) { Object.assign(S.fb, { tags: [], perf: null }, o); store("batch", S.fb); go("batch"); },

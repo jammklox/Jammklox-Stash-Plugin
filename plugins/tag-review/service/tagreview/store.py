@@ -64,6 +64,15 @@ CREATE TABLE IF NOT EXISTS texts (text TEXT PRIMARY KEY, vec BLOB NOT NULL);
 CREATE TABLE IF NOT EXISTS descs (row INTEGER PRIMARY KEY, text TEXT NOT NULL, model TEXT, ts REAL, written INTEGER NOT NULL DEFAULT 0);
 CREATE INDEX IF NOT EXISTS descs_w ON descs (written);     -- 0 not in Stash, 1 in Stash's details field, 2 another text is there (or ours below it), 3 the user does not want it
 CREATE VIRTUAL TABLE IF NOT EXISTS descs_fts USING fts5 (text, content='', contentless_delete=1, tokenize='porter unicode61');
+CREATE TABLE IF NOT EXISTS funscripts (        -- scenes whose funscript was asked for
+    row INTEGER PRIMARY KEY,
+    state INTEGER NOT NULL DEFAULT 0,          -- 0 waiting, 1 begun, 2 done, 3 failed
+    place REAL NOT NULL,                       -- in the queue, the smallest first
+    who TEXT NOT NULL,                         -- "you", or "filter": it came by itself
+    vr TEXT NOT NULL DEFAULT 'null',           -- null: find out, "no", or {layout, lens, yaw, pitch}
+    asked REAL NOT NULL, ended REAL, took REAL NOT NULL DEFAULT 0, err TEXT,
+    info TEXT                                  -- of a finished one: {points, sure, shift, ...}
+);
 CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT);
 """
 

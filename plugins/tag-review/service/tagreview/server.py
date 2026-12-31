@@ -36,7 +36,7 @@ def public(req):
     return False
 
 
-MODULES = ("persons", "check", "inbox", "markers", "galleries", "atlas", "swipe", "colors")      # /api/inbox.page is do_page in inbox.py
+MODULES = ("persons", "check", "inbox", "markers", "galleries", "atlas", "swipe", "colors", "funscript")      # /api/inbox.page is do_page in inbox.py
 
 
 class Server:
@@ -108,9 +108,9 @@ class Server:
         fn = getattr(self if not mod else getattr(self.svc, mod) if mod in MODULES else None, "do_" + name, None)
         if fn is None:
             raise web.HTTPNotFound()
-        if req.method == "GET" and req.match_info["name"] not in ("state", "frame", "tags", "history", "folders", "atlas.tile"):
+        if req.method == "GET" and req.match_info["name"] not in ("state", "frame", "tags", "history", "folders", "atlas.tile", "funscript.view"):
             raise web.HTTPMethodNotAllowed("GET", ["POST"])
-        if req.match_info["name"] in ("frame", "atlas.tile") and req.cookies.get("beta_safe") == "1":
+        if req.match_info["name"] in ("frame", "atlas.tile", "funscript.view") and req.cookies.get("beta_safe") == "1":
             raise web.HTTPForbidden(reason="censoring is on")         # Beta Safe censors this browser: these pictures would bypass it
         if not self.svc.brain.ready and req.match_info["name"] not in ("state", "seen"):
             raise ValueError("still loading, please wait a moment")
