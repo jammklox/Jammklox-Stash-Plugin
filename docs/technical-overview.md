@@ -11,6 +11,7 @@ plugins/stack-hub/
 plugins/stashai-local/
 plugins/tag-review/
 plugins/aspect-ratio-filter/
+plugins/stroker/
 docs/
 ```
 
@@ -515,3 +516,61 @@ window.fetch, only FindImages / FindImagesMetadata / FindScenes with that condit
 - **Other requests of the sidebar** ("performers with such pictures") get the filter without our condition (`clean`), otherwise Stash would find nobody.
 - **One change at a time** (`send`): see "Two filter changes at once" in the lessons learned.
 - **Tests:** `tests/test_aspect_ratio_filter.py` with a real Stash and a browser: rules against a second calculation, all orders against Stash, other conditions, and the page itself.
+
+---
+
+## 8. Stroker (`stroker`)
+
+**What it does:** drives an OSSM (official firmware, streaming mode over Bluetooth) and an OSR2+ (TCode v0.3 over USB, Bluetooth or Wi-Fi) straight from the browser. No service. User docs: [plugins/stroker/README.md](../plugins/stroker/README.md).
+
+```
+video clock (player) ─┐                                   ┌─► devices.js: OSSM   one command per stroke   "stream:<place>:<ms>"
+script / beat / own ──┴─► engine.js, every 8 ms ─ plan() ─┤
+strokes (motion.js)       limits(), aim()                 └─► devices.js: TCode  60 small steps a second  "L0…I24 R1…I24"
+buttons, keys, phone ──► E.do(name, value)      E.state() ──► stroker.js (panel, page, tab, player button), remote.js (phone)
+```
+
+### Files
+
+| File | |
+|---|---|
+| `ui/motion.js` | only arithmetic, no browser: reading scripts, limits, shorter or fewer strokes, patterns, finding the beat. Positions 0 = in … 1 = out, speeds in travels per second |
+| `ui/devices.js` | the connections and the two languages. A driver has the same few functions for every machine, see its first lines |
+| `ui/engine.js` | settings, video clock, scripts, planning, stop. It lives as long as the page, also when one goes from scene to scene |
+| `ui/remote.js` | phone as remote control |
+| `ui/stroker.js`, `ui/stroker.css` | everything visible. It only shows `E.state()` and calls `E.do()`, and with a remote connection the state and commands of the other browser |
+| `main.py` | what a browser cannot do: list and read the scripts next to a video, save one, read the loudness of the sound with ffmpeg, write one line into the log |
+
+### Rules that must stay
+
+- **Nothing moves before Start, and nothing starts again by itself** after a stop, a lost connection or a finished program.
+- **A stop goes past everything.** `driver.stop()` throws away what is still waiting. The OSSM gets speed 0, a TCode machine `DSTOP`.
+- **Limits apply twice:** in `limits()` for the plan, and for the OSSM in the machine itself (depth, stroke, speed, sensation).
+- **A TCode machine does not say where it is.** After connecting and after a stop, the first movement is one slow command (`meet`).
+- **After a start or a jump** (`d.sync` is false), `aim()` looks for the first point of the script that can be reached slowly.
+- **The video's clock is not believed blindly** (`look`). Firefox refreshes it only every 33 to 40 ms, and after a busy moment it is old for a while. Only new values correct our own clock, by 6 % each, and it is a jump only if they stay away for 150 ms.
+
+### What the OSSM firmware needs (researchanddesire/OSSM, `streaming.cpp`)
+
+- It pops the next command when the last stroke is over (or at once if the direction stays the same). A command that comes early therefore starts early, and the machine runs further ahead of the script with every stroke. So a stroke is sent only `latency + 10 ms` before the last one ends. It is also a little quicker than planned (3 %, at most 20 ms). The machine then waits a moment at the turning point, and a command that came late is made up for within a few strokes.
+- It plans a triangle per stroke: speeding up in the first half, slowing down in the second. The top speed is up to twice the average, and only `set:speed` limits it. That is why the slow start also lowers `set:speed` (`pace`).
+- At speed 0 it throws commands away, and a new speed counts only after the next round of its display loop. After a stop, the driver waits for the report "speed 0" before it sends a new speed, and for that speed before it sends a movement (`low`, `can`). Without this, the first command got lost and the page had a wrong position.
+- `go:streaming` works only from `menu.idle`. On the way there can be homing or `streaming.preflight` (knob to zero).
+- Web Bluetooth allows one request at a time, so everything goes through one queue (`pump`).
+
+### Remote control
+
+Both browsers only know Stash. `loggingSubscribe` sends every log line of Stash to a page at once, also trace lines that are in no log file. The query `findSceneByHash(input: {checksum: "stk1:<word>:<message>"})` changes nothing, but its text appears in such a line. With that, the two browsers agree on a WebRTC data channel (no STUN server, only the local network). Where that fails, the commands go through the log, which Stash sends at most once a second when it is busy. Start, stop, pause and "I'm close" also become the name of a plugin task, because Stash announces new tasks at once (50 ms). Every message has an id and counts only once, however it arrives.
+
+`<word>` is a random word in the plugin's settings. It makes sure that a log line with text from a stranger is never a command.
+
+### Settings
+
+In Stash's plugin configuration as JSON texts: `profiles`, `options`, `programs`, and `word`. `merged()` writes only what this page has changed, because the OSSM can be in one browser and the OSR2+ in another. Settings of one scene are in its custom field `stroker`, for example `offset=-120 range=10-90 speed=80 source=beat`.
+
+### Tests
+
+- `node tests/test_stroker_motion.js`: the arithmetic.
+- `python tests/test_stroker.py URL [part …]`: a real Stash, real browsers and simulated machines (`tests/stroker_fakes.js`). The simulated OSSM is a port of the firmware's states, queue and planning. The test measures where the machines were at every moment and compares that with the script, the beat and the limits.
+- The part `ports` uses the browsers' real Web Bluetooth and Web Serial with an emulated device below them.
+- Not covered: real machines. Real fullscreen and the browsers' own questions were checked by hand in Opera, Edge and Firefox (see "Real windows" in the lessons learned), because browsers without a window refuse them.

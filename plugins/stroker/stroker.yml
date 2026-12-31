@@ -1,0 +1,20 @@
+name: Stroker
+description: Drives an OSSM (also as a milker) and an OSR2+ straight from Stash - with funscripts, to the beat of the sound, with its own strokes or with programs. Stroke limits, speed and acceleration at any time on every page and in fullscreen, a stop key, more axes for the OSR2+ and the phone as a remote control. No helper program - the browser itself talks to the machine over Bluetooth, USB or Wi-Fi.
+version: 0.1.0
+url: https://github.com/jammklox/Jammklox-Stash-Plugin
+
+exec:
+  - python
+  - "{pluginDir}/main.py"
+interface: raw
+errLog: info
+
+ui:
+  javascript:
+    - ui/motion.js
+    - ui/devices.js
+    - ui/engine.js
+    - ui/remote.js
+    - ui/stroker.js
+  css:
+    - ui/stroker.css
