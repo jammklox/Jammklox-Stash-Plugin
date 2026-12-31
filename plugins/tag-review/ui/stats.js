@@ -56,7 +56,7 @@
     function card(key, title, note, chart, head, rows, empty) {
       var on = asTable[key] && rows.length > 0;
       return h("section", { class: "tgr-card tgr-chart" }, h("div", { class: "tgr-row2" }, h("h3", null, title), h("span", { class: "grow" }),
-        rows.length > 0 && h("button", { class: "tgr-b link tight", onclick: function () { asTable[key] = !on; kit.draw(); } }, on ? T("as a chart", "als Diagramm") : T("as a table", "als Tabelle"))),
+        rows.length > 0 && h("button", { class: "tgr-b link tight", onclick: function () { asTable[key] = !on; kit.draw("stats"); } }, on ? T("as a chart", "als Diagramm") : T("as a table", "als Tabelle"))),
         note && h("p", null, note), !rows.length ? h("p", { class: "tgr-dim" }, empty) : on ? h("div", { class: "tgr-wrap" }, h("table", { class: "tgr-table" }, h("thead", null, h("tr", null, head.map(function (t, i) { return h("th", { class: i ? "tgr-n" : null }, t); }))),
           h("tbody", null, rows.map(function (r) { return h("tr", null, r.map(function (c, i) { return h("td", { class: i ? "tgr-n" : null }, c); })); })))) : chart());
     }
@@ -96,7 +96,7 @@
         !rows.length ? h("p", { class: "tgr-dim" }, who ? T("No performer recognized yet.", "Noch kein Darsteller erkannt.") : T("No tag is switched on, or nothing is scanned yet.", "Kein Tag ist eingeschaltet, oder es ist noch nichts gescannt.")) :
         [h("div", { class: "tgr-wrap" }, h("table", { class: "tgr-table" }, h("thead", null, h("tr", null, heads.map(function (c, i) {
           var on = s.by === c[0];
-          return h("th", { class: i > 1 && i !== 3 ? "tgr-n" : null, "aria-sort": on ? (s.up ? "ascending" : "descending") : null }, h("button", { title: c[2], onclick: function () { s.up = on ? !s.up : c[0] === "name"; s.by = c[0]; kit.draw(); } }, c[1], h("i", null, on ? (s.up ? " ▲" : " ▼") : "")));
+          return h("th", { class: i > 1 && i !== 3 ? "tgr-n" : null, "aria-sort": on ? (s.up ? "ascending" : "descending") : null }, h("button", { title: c[2], onclick: function () { s.up = on ? !s.up : c[0] === "name"; s.by = c[0]; kit.draw("stats"); } }, c[1], h("i", null, on ? (s.up ? " ▲" : " ▼") : "")));
         }))), h("tbody", null, few.map(function (x) {
           var a = x.right === null ? 0 : Math.max(0, x.right - x.margin), b = x.right === null ? 0 : Math.min(100, x.right + x.margin);
           return h("tr", null, h("td", null, h("button", { class: "tgr-b link tight nm", title: T("Show these in the grid", "Diese im Raster zeigen"), onclick: function () { kit.review(who ? { perf: { id: x.id, name: x.name } } : { tags: [x.id] }); } }, x.name)),
@@ -105,7 +105,7 @@
             h("td", null, x.right === null ? h("span", { class: "tgr-dim" }, "–") : h("div", { class: "tgr-cell" + (known(x) ? "" : " pale") }, h("span", { class: "tgr-dot" }, h("i", { style: "left:" + a + "%;width:" + (b - a) + "%" }), h("b", { style: "left:" + x.right + "%" })), h("span", { class: "tgr-n" }, x.right + " % ±" + x.margin))),
             h("td", { class: "tgr-n" }, x.yes + x.no ? num(x.yes) + " ✓  " + num(x.no) + " ✕" : h("span", { class: "tgr-dim" }, "–")),
             h("td", { class: "tgr-n" }, x.own >= 10 ? h("span", { title: T(num(x.again) + " of " + num(x.own), num(x.again) + " von " + num(x.own)) }, pct(share(x.again, x.own))) : h("span", { class: "tgr-dim" }, "–")));
-        })))), l.length > most && h("button", { class: "tgr-b link left", onclick: function () { all[key] = !all[key]; kit.draw(); } }, all[key] ? T("Show fewer", "Weniger zeigen") : T("Show all " + num(l.length), "Alle " + num(l.length) + " zeigen"))]);
+        })))), l.length > most && h("button", { class: "tgr-b link left", onclick: function () { all[key] = !all[key]; kit.draw("stats"); } }, all[key] ? T("Show fewer", "Weniger zeigen") : T("Show all " + num(l.length), "Alle " + num(l.length) + " zeigen"))]);
     }
 
     // ------------------------------------------------------------ worth knowing
@@ -204,7 +204,7 @@
       if (box) box.classList.add("busy");
       try { data = await kit.api("stats", { fresh: fresh === true }); failed = false; } catch (e) { failed = true; kit.oops(e); }
       loading = false;
-      kit.draw();
+      kit.draw("stats");
     }
     function page(el) {
       hide();

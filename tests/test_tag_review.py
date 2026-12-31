@@ -11,6 +11,7 @@ import datetime
 import io
 import json
 import os
+import re
 import struct
 import sys
 import tempfile
@@ -1380,6 +1381,18 @@ def test_statistics():
 
     with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
         asyncio.run(go(d))
+
+
+def test_every_tab_redraws_itself():
+    """kit.draw(tab) only draws when that tab is open. With no name, or another one, new numbers stay invisible until the user switches tabs."""
+    ui = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "plugins", "tag-review", "ui")
+    seen = 0
+    for name in sorted(os.listdir(ui)):
+        with open(os.path.join(ui, name), encoding="utf-8") as fh:
+            calls = re.findall(r"kit\.draw\(([^)]*)\)", fh.read())
+        assert all(c == '"%s"' % name[:-3] for c in calls), (name, calls)
+        seen += len(calls)
+    assert seen
 
 
 # ------------------------------------------------------------------ Stash's saved filters
