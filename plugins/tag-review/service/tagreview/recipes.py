@@ -9,29 +9,37 @@ Every Stash tag gets a recipe automatically; the user can edit it on the Tags ta
 
 import re
 
-# Never suggested, whatever the library calls it, and the user cannot allow it either: minors and youth (BAD_TEXT counts too).
-LOCKED = re.compile(r"\b(teens?|teenage\w*|preteen\w*|young\w*|school\w*|loli\w*|shota\w*|child\w*|kids?|toddlers?|baby|babies|"
-                    r"minors?|underage\w*|jailbait|barely legal)\b", re.I)
-# Not suggested until the user allows the tag: age, origin, family, who somebody is, how a picture came about,
-# and tags about the file or the user's work.
-WHO = re.compile(
-    r"\b(old|older|mature|milfs?|cougar|granny|college|student|babysitter|virgin|innocent|"
-    r"trans\w*|shemale|ladyboy|femboy|gay|straight|bi|bisexual|futanari|"
-    r"asian|latinas?|ebony|black girl|black on white|white girl|interracial|bbc|brazilian|german|japanese|indian|arab|"
-    r"russian|korean|chinese|thai|european|american|"
-    r"mom|mother|mommy|dad|daddy|son|sister|brother|step\w*|family|cousin|aunt|wife|husband|girlfriend|boyfriend|"
-    r"friends?|ex|irl|hotwife|homewrecker|midget|"
-    r"candid|spy|voyeur|nudify|leaked?|amateur)\b", re.I)
-WORK = re.compile(
-    r"\b(import|unedited|edit|background|for learning|social media|caption|compilation|audio only|interactive|"
-    r"virtual reality|vr|pmv|hd|4k|1080p|720p|stream|snapchat|instagram|onlyfans|reddit|erome\w*|parody|softcore|"
-    r"hardcore|erotica|gonzo|behind the scenes|asmr|music|model|babes?|sexy|cute|beautiful|pretty|adorable|"
-    r"könnte)\b", re.I)
+# Words in a tag's name. A * stands for any ending. The page shows all of these lists under Rules.
+# FIXED cannot be switched off or allowed: minors and youth. The AI does not look for that, neither by a name nor by a sentence.
+FIXED = ("teen*", "preteen*", "young*", "school*", "loli*", "shota*", "child*", "kid*", "toddler*", "baby*", "babies*", "minor*", "underage*",
+         "jailbait", "barely legal", "little girl*", "little boy*")
+# Not suggested by default. The user can switch each word off, add words, or allow a single tag.
+WORDS = {
+    # age, origin, family, who somebody is, how a picture came about
+    "who": ("old", "older", "mature", "milf", "milfs", "cougar", "granny", "college", "student", "virgin", "innocent",
+            "trans*", "shemale", "ladyboy", "femboy", "gay", "straight", "bi", "bisexual", "futanari",
+            "asian", "latina", "latinas", "ebony", "black girl", "black on white", "white girl", "interracial", "bbc", "brazilian", "german",
+            "japanese", "indian", "arab", "russian", "korean", "chinese", "thai", "european", "american",
+            "mom", "mother", "mommy", "dad", "daddy", "son", "sister", "brother", "step*", "family", "cousin", "aunt", "wife", "husband",
+            "girlfriend", "boyfriend", "friend", "friends", "ex", "irl", "hotwife", "homewrecker", "midget",
+            "candid", "spy", "voyeur", "nudify", "leaked", "amateur"),
+    # the file or the user's work
+    "work": ("import", "unedited", "edit", "background", "for learning", "social media", "caption", "compilation", "audio only", "interactive",
+             "virtual reality", "vr", "pmv", "hd", "4k", "1080p", "720p", "stream", "snapchat", "instagram", "onlyfans", "reddit", "erome*",
+             "parody", "softcore", "hardcore", "erotica", "gonzo", "behind the scenes", "asmr", "music", "model", "babe", "babes", "sexy",
+             "cute", "beautiful", "pretty", "adorable", "könnte"),
+}
+
+
+def _pattern(words, more=""):
+    p = [re.escape(w).replace(r"\*", r"\w*") for w in words] + ([more] if more else [])
+    return re.compile(r"\b(?:" + "|".join(p) + r")(?!\w)" if p else r"(?!)", re.I)
+
+
+BAD_TEXT = _pattern(FIXED, r"\d+[ -]?(?:year|yr|yo)s?\b.*")              # and an age in years
 # JoyTag labels that may never be used as a recipe
 BAD_LABELS = {"child", "younger", "baby", "aged_down", "loli", "shota", "toddlercon", "lolicon", "shotacon", "age_difference",
               "school_swimsuit", "school_hat", "school_bag", "school_desk", "school_chair", "school"}
-BAD_TEXT = re.compile(r"\b(child\w*|kids?|toddler|baby|babies|teens?|teenage\w*|underage\w*|minors?|preteen\w*|loli\w*|"
-                      r"shota\w*|schoolgirls?|school|young\w*|little girls?|little boys?|\d+[ -]?(year|yr|yo)s?\b.*)", re.I)
 
 # name(s): labels ; sentence ; NudeNet classes
 TABLE = """
@@ -319,21 +327,48 @@ def _parse():
 KNOWN = _parse()
 
 
-def why_never(name, aliases=()):
-    """Reason why the AI does not suggest this tag by itself ("locked" / "who" / "work"), or ""."""
+def clean_words(words):
+    """Words typed in by the user, written the way _norm() writes names. Raises ValueError with a reason the page can show."""
+    out = []
+    for w in words:
+        w = re.sub(r"\s+", " ", re.sub(r"[^\w\s'*-]", " ", str(w).lower())).strip(" -_'")
+        if len(w) > 40 or not re.fullmatch(r"\w[\w '-]*\w\*?", w):
+            raise ValueError("A word needs 2 to 40 letters or digits, and a * only at the end.")
+        if w not in out:
+            out.append(w)
+    if len(out) > 300:
+        raise ValueError("Too many words.")
+    return out
+
+
+class Rules:
+    """The words the user can change. off: words of WORDS that do not count any more, own: added words."""
+    def __init__(self, off=(), own=()):
+        self.own = _pattern(own)
+        self.who, self.work = (_pattern([w for w in WORDS[k] if w not in off]) for k in ("who", "work"))
+
+
+DEFAULT = Rules()
+
+
+def why_never(name, aliases=(), rules=DEFAULT):
+    """Reason why the AI does not suggest this tag by itself ("locked" / "own" / "who" / "work"), or ""."""
     n = _norm(name)
+    if BAD_TEXT.search(n):
+        return "locked"
+    if rules.own.search(n):                             # the user's words also count for the tags in TABLE
+        return "own"
     if n in KNOWN:
         return ""
-    if LOCKED.search(n) or BAD_TEXT.search(n):
-        return "locked"
-    if WHO.search(n):
-        return "who"
-    return "work" if WORK.search(n) else ""
+    why = "who" if rules.who.search(n) else "work" if rules.work.search(n) else ""
+    if not why and (DEFAULT.who.search(n) or DEFAULT.work.search(n)) and not can_allow(name, aliases):
+        return "locked"                                 # its word is switched off, but an alias is about minors
+    return why
 
 
 def can_allow(name, aliases=()):
     """May the user allow a tag that why_never() blocks? Aliases count too, because auto() looks for them as well."""
-    return not any(LOCKED.search(x) or BAD_TEXT.search(x) for a in (name, *(aliases or ())) for x in (a, _norm(a)))
+    return not any(BAD_TEXT.search(x) for a in (name, *(aliases or ())) for x in (a, _norm(a)))
 
 
 def auto(name, aliases, vocab):

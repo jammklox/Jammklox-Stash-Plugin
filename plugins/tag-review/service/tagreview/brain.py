@@ -57,6 +57,7 @@ class Brain:
         self.folders = {}                     # path -> number
         self.tags = {}
         self.allowed = set()                  # tags the user has allowed although recipes.why_never() blocks them
+        self.rules = recipes.DEFAULT          # words in a name that keep a tag from being suggested
         self.not_all = defaultdict(set)       # frozenset of keys -> rows
         self.nude = None                      # items x NUDE, 255 = not known
         self.names, self.HW, self.hb = models.labels(model_dir)
@@ -173,7 +174,7 @@ class Brain:
 
     def judge(self, t):
         """May this tag be suggested? Again after every new name: a word that is locked beats what the user has allowed."""
-        t.never = "" if t.id in self.allowed and recipes.can_allow(t.name, t.aliases) else recipes.why_never(t.name, t.aliases)
+        t.never = "" if t.id in self.allowed and recipes.can_allow(t.name, t.aliases) else recipes.why_never(t.name, t.aliases, self.rules)
 
     def allow(self, tid, yes):
         """Allow a blocked tag, or block it again. The answers stay."""
@@ -184,6 +185,15 @@ class Brain:
         self.judge(t)
         if t.never and t.on:
             self.set_tags([tid], False)
+
+    def set_rules(self, rules):
+        """Other words. Tags that are blocked now are switched off, their answers stay. Returns how many."""
+        with self.lock:
+            self.rules = rules
+            for t in self.tags.values():
+                self.judge(t)
+            stop = [t.id for t in self.tags.values() if t.on and t.never]
+        return self.set_tags(stop, False) if stop else 0
 
     def set_tag(self, tid, on=None, recipe=None):
         """Switch a tag on or off, or change what it looks for. Slow part of the work, call it in a thread."""
