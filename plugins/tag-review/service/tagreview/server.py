@@ -252,6 +252,10 @@ class Server:
         label = ["%d %s%s" % (k, what, "" if k == 1 else "s") for what, k in n.items() if k] + ["description"] * bool(texts.get(rows[0]))
         return await self.svc.decide("solo", votes, (), "one by one: " + (", ".join(label) or "nothing fits"), seen=rows, texts=texts)
 
+    async def do_delete(self, q, req):
+        """Delete one picture or scene for good, with its file. The page asks before."""
+        return await self.svc.delete(int(q["row"]))
+
     async def do_person(self, q, req):
         """Correct a name right in the grid."""
         rows, info = ints(q["rows"]), self.svc.people.info

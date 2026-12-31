@@ -1,6 +1,6 @@
 # Tag Review for Stash
 
-Suggests tags, performers, markers, galleries and descriptions for your pictures and scenes, and makes confirming them quick. It runs completely on your own machine. **Nothing in Stash changes without your click**, and everything you save can be undone, also days later.
+Suggests tags, performers, markers, galleries and descriptions for your pictures and scenes, and makes confirming them quick. It runs completely on your own machine. **Nothing in Stash changes without your click**, and everything you save can be undone, also days later. Only deleting a picture cannot, so that always asks first.
 
 The page **Tag Review** in Stash's menu has these tabs:
 
@@ -92,6 +92,10 @@ Choose what comes next: most to gain, most unsure, quick wins, biggest stacks, r
 
 The 10 to 20 likeliest tags are listed, *Show more* adds others. *Tags in the list* sets another number: 10 to 100, or all. A listed tag that you leave unticked counts as "no" (you can change that to "stays open" at the bottom). What was not listed always stays open, and so do tags below 4 %.
 
+The tags that Stash has already stand above the description.
+
+*Delete* removes the picture or scene from Stash and deletes its file. It asks first and **cannot be undone**. Near copies stay, and so do files inside zip archives.
+
 Long tag names are shown in full. The line between picture and tags can be dragged; a double click puts it back.
 
 The **description** stands above the tags. It goes into Stash's *Details* field when you save, if it is ticked:
@@ -105,6 +109,7 @@ The **description** stands above the tags. It goes into Stash's *Details* field 
 |---|---|
 | Enter | save and next |
 | → | skip |
+| Del | delete (asks first) |
 | 1–9 | switch a tag |
 | W / N / A | select within / none / all |
 | D | tick or untick the description |

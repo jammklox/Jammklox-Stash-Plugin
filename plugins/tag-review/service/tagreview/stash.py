@@ -186,9 +186,18 @@ class Stash:
         """What the items have right now: {id: (tags, performers, details)}. Deleted ones are missing."""
         fn, _, _, field = KIND[kind][:4]
         out = {}
-        for i in range(0, len(ids), 500):
-            d = await self.gql("query($i: [ID!]) { %s(ids: $i, filter: {per_page: -1}) { %s { id details tags { id } performers { id } } } }" % (fn, field),
-                               {"i": [str(x) for x in ids[i:i + 500]]})
+        parts = [ids[i:i + 500] for i in range(0, len(ids), 500)]
+        while parts:
+            part = parts.pop()
+            try:
+                d = await self.gql("query($i: [ID!]) { %s(ids: $i, filter: {per_page: -1}) { %s { id details tags { id } performers { id } } } }" % (fn, field),
+                                   {"i": [str(x) for x in part]})
+            except StashError as exc:                                  # one deleted item, and Stash gives none of them: look for it by halves
+                if "not found" not in str(exc):
+                    raise
+                if len(part) > 1:
+                    parts += [part[:len(part) // 2], part[len(part) // 2:]]
+                continue
             for x in d[fn][field]:
                 out[int(x["id"])] = ({int(t["id"]) for t in x["tags"]}, {int(p["id"]) for p in x["performers"]}, x.get("details") or "")
         return out
@@ -213,6 +222,11 @@ class Stash:
                 await self.gql("mutation($i: %s!) { %s(input: $i) { id } }" % (inp, m), {"i": dict(new, ids=[str(x) for x in part])})
                 if tell:
                     tell(len(part))
+
+    async def destroy(self, kind, i):
+        """Delete a picture or scene for good, with its file. Files inside zip archives stay there."""
+        m, inp = (("imageDestroy", "ImageDestroyInput"), ("sceneDestroy", "SceneDestroyInput"))[kind]
+        await self.gql("mutation($i: %s!) { %s(input: $i) }" % (inp, m), {"i": {"id": str(i), "delete_file": True, "delete_generated": True}})
 
     async def details(self, kind, texts):
         m, inp = (("imagesUpdate", "ImageUpdateInput"), ("scenesUpdate", "SceneUpdateInput"))[kind]

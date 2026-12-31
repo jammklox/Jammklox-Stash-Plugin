@@ -53,6 +53,7 @@ Notes from building the plugins in this repo against **Stash v0.32**. Where a no
 
 - **Folder- and zip-based galleries can't be changed.** `imageUpdate(gallery_ids: …)` fails for the whole mutation with "cannot change contents of folder-based gallery". Only add images to galleries that have neither `folder` nor `files`.
 - **`imagesDestroy(delete_file: true)` never deletes files inside zip archives.** The image is gone from Stash, but the zip stays as it is. A normal rescan skips the unchanged zip, so the image only comes back once the zip changes.
+- **One deleted id makes `findScenes(ids: …)` fail as a whole** ("scene with id 1 not found"), so nothing comes back for the others either. Search for it by halves, or ask for each one alone.
 - **Without `delete_file`, removed images come back with the next scan.** The file is still in the library.
 - **Thumbnails can be empty files.** Stash then answers `/image/{id}/thumbnail` with 200, `image/jpeg` and 0 bytes, although the original is fine (seen on 0.2 % of a big library). Code that reads thumbnails needs the original as a fallback, in the page through `img.onerror`. Stash makes a new thumbnail once the empty file is deleted.
 - **`bulkImageUpdate` / `bulkSceneUpdate` with `tag_ids: {ids, mode: ADD | REMOVE}`** changes tags without reading them first, so nobody else's change gets lost. The same works for `performer_ids` (verified).

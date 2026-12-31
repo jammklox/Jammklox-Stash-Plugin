@@ -114,8 +114,9 @@
 .tgr-who.none { display: none; opacity: 0.8; }
 .tgr-tile:hover .tgr-who.none, .tgr-tile:focus-within .tgr-who.none { display: inline; }
 
-.tgr-foot { position: sticky; bottom: var(--bottom, 0px); z-index: 20; display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem 0.9rem; margin: 0.5rem -0.75rem 0; padding: 0.55rem 0.85rem; background: #182026; border-top: 1px solid var(--tgr-line); }
-.tgr-body > .tgr-foot { margin-top: auto; }
+.tgr-foot { position: sticky; bottom: var(--bottom, 0px); z-index: 20; display: flex; flex-flow: row-reverse wrap; align-items: center; gap: 0.5rem 0.9rem; margin: 0.5rem -0.75rem 0; padding: 0.55rem 0.85rem; background: #182026; border-top: 1px solid var(--tgr-line); }
+.tgr-foot .far { margin-right: auto; }   /* at the other end, also when the bar has several lines */
+.tgr-body > .tgr-foot { margin-top: auto; }   /* mirrored: the first button, the one that saves, is on the right */
 .tgr-body > :nth-last-child(2) { margin-bottom: 0.5rem; }
 .tgr-empty { margin: auto; padding: 3rem 1rem; text-align: center; font-size: 1.05rem; max-width: 60rem; }
 
@@ -159,7 +160,10 @@
 img.tgr-media { cursor: zoom-in; }
 .tgr-cap { padding: 0.35rem 0.2rem; font-size: 0.85rem; color: var(--tgr-dim); overflow-wrap: anywhere; }
 .tgr-side { display: flex; flex-direction: column; gap: 0.6rem; min-width: 0; overflow: visible; }
-.tgr-names, .tgr-sel, .tgr-desc { background: var(--tgr-panel); border-radius: 8px; padding: 0.55rem 0.75rem; }
+.tgr-names, .tgr-sel, .tgr-desc, .tgr-has { background: var(--tgr-panel); border-radius: 8px; padding: 0.55rem 0.75rem; }
+.tgr-has { display: flex; flex-wrap: wrap; align-items: center; gap: 0.35rem 0.4rem; }
+.tgr-has .tgr-lab { margin: 0 0.3rem 0 0; }
+.tgr-has b { background: var(--tgr-panel2); border: 1px solid var(--tgr-line); border-radius: 6px; padding: 0.1rem 0.5rem; font-weight: 500; overflow-wrap: anywhere; }
 .tgr-names { display: flex; flex-direction: column; gap: 0.5rem; }
 .tgr-sel { display: flex; flex-wrap: wrap; align-items: center; gap: 0.4rem 0.6rem; }
 .tgr-sel .tgr-lab { margin: 0; }

@@ -1022,6 +1022,29 @@
   }
   function skipOne() { if (S.one) { S.skip.push(S.one.row); S.from = null; loadOne(); } }
 
+  /* For good, so it always asks, and Enter alone does not do it. Only the one on the screen, near copies stay. */
+  function deleteOne() {
+    var x = S.one, scene = x && x.kind === 1;
+    if (!x) return;
+    dialog(h("div", { class: "tgr-box" }, h("h3", null, scene ? T("Delete this scene?", "Diese Szene löschen?") : T("Delete this picture?", "Dieses Bild löschen?")), h("p", null, h("b", { text: x.file || link(x) })),
+      h("p", null, x.zip ? T("It is removed from Stash. Its file is inside a zip archive and stays there.", "Der Eintrag in Stash wird gelöscht. Die Datei liegt in einem Zip-Archiv und bleibt dort.") : T("It is removed from Stash, and its file is deleted from the disk. This cannot be undone.", "Der Eintrag in Stash und die Datei auf der Platte werden gelöscht. Das lässt sich nicht rückgängig machen.")),
+      x.more.length > 0 && h("p", { class: "tgr-dim" }, T(many(x.more.length, "near copy stays", "near copies stay") + ".", many(x.more.length, "fast gleiche Kopie bleibt", "fast gleiche Kopien bleiben") + ".")),
+      h("div", { class: "tgr-end" }, h("button", { class: "tgr-b", "data-focus": "1", onclick: closeDialog }, T("Cancel", "Abbrechen")), h("button", { class: "tgr-b danger", onclick: function () { closeDialog(); if (S.one === x) deleteNow(x); } }, T("Delete", "Löschen")))));
+  }
+  function deleteNow(x) {
+    S.pending++;
+    S.queue = S.queue.then(function () { return api("delete", { row: x.row }); }).then(function () {
+      Object.keys(S.back).forEach(function (a) { if (S.back[a] === x.row) delete S.back[a]; });      // an undo must not go back to it
+      say(T("Deleted: ", "Gelöscht: ") + (x.file || link(x)));
+      refresh();
+    }).catch(function (e) {
+      S.next = null; S.skip = S.skip.filter(function (y) { return y !== x.row; });
+      if (S.tab === "single") loadOne(x.row);
+      oops(new Error(T("Not deleted: ", "Nicht gelöscht: ") + e.message));
+    }).then(function () { S.pending--; });
+    S.skip.push(x.row); S.from = null; loadOne();
+  }
+
   // ---- the page
   function pageSingle(box) {
     var o = S.o, x = S.one;
@@ -1037,7 +1060,7 @@
     if (!x) { box.appendChild(h("div", { class: "tgr-empty" }, x === undefined || S.loading ? T("Loading …", "Lädt …") : T("Nothing left in this order. Choose another one.", "In dieser Reihenfolge ist nichts mehr offen. Wähle eine andere."))); return; }
     if (!S.med || S.med.x !== x) S.med = { x: x, el: media(x) };           // the same video goes on when the page is drawn again
     var one = h("div", { class: "tgr-one" }, h("div", { class: "tgr-stage" }, S.med.el, h("div", { class: "tgr-cap" }, h("a", { href: link(x), target: "_blank", rel: "noopener", text: x.file || link(x) }),
-      x.more.length > 0 && h("span", null, T(" stands for " + (x.more.length + 1) + " nearly identical ones", " steht für " + (x.more.length + 1) + " fast gleiche")), x.has.length > 0 && h("div", null, T("Already tagged: ", "Schon getaggt: "), x.has.map(function (t) { return t.name; }).join(", ")))));
+      x.more.length > 0 && h("span", null, T(" stands for " + (x.more.length + 1) + " nearly identical ones", " steht für " + (x.more.length + 1) + " fast gleiche")))));
     one.appendChild(divider(one));
     one.appendChild(S.sideEl = h("div", { class: "tgr-side" }));
     box.appendChild(one);
@@ -1062,6 +1085,7 @@
     var f = document.activeElement, at = f && f.matches(":focus-visible") ? [].indexOf.call(side.querySelectorAll(".tgr-rowb"), f) : -1;   // somebody goes through the list with the keyboard
     clear(side);
     side.appendChild(drawNames(x));
+    side.appendChild(h("div", { class: "tgr-has" }, h("span", { class: "tgr-lab" }, T("Tags in Stash", "Tags in Stash")), x.has.length ? x.has.map(function (t) { return h("b", { text: t.name }); }) : h("span", { class: "tgr-dim" }, T("none yet", "noch keine"))));
     side.appendChild(S.textEl = h("div", { class: "tgr-desc" }));
     drawText();
     side.appendChild(h("div", { class: "tgr-sel" }, h("span", { class: "tgr-lab" }, T("Select", "Auswählen")), [["within", T("within", "zwischen")], ["none", T("none", "keine")], ["all", T("all", "alle")]].map(function (m) {
@@ -1094,7 +1118,8 @@
     var open = listed(x).filter(function (t) { return !S.sel[t.id] && (t.p >= 4 || S.un[t.id]); }).length, text = textOut();
     add(clear(el), [h("button", { class: "tgr-b main", onclick: saveOne }, T("Save and next ", "Speichern und weiter "), h("kbd", null, "Enter")), h("button", { class: "tgr-b", onclick: skipOne }, T("Skip ", "Überspringen "), h("kbd", null, "→")), undoButton(),
       h("span", null, T(many(n, "tag", "tags") + ", " + many(k, "name", "names") + (text && text.text ? ", description" : "") + ". " + many(open, "other listed tag", "other listed tags") + " ", many(n, "Tag", "Tags") + ", " + many(k, "Name", "Namen") + (text && text.text ? ", Beschreibung" : "") + ". " + many(open, "weiterer gelisteter Tag", "weitere gelistete Tags") + " "),
-        select(S.o.rest, [["no", T("count as “no”", "zählen als „nein“")], ["open", T("stay open", "bleiben offen")]], function (v) { setO({ rest: v }); }))]);
+        select(S.o.rest, [["no", T("count as “no”", "zählen als „nein“")], ["open", T("stay open", "bleiben offen")]], function (v) { setO({ rest: v }); })),
+      h("button", { class: "tgr-b danger far", onclick: deleteOne }, T("Delete … ", "Löschen … "), h("kbd", null, T("Del", "Entf")))]);
   }
   function tagRow(t, i) {
     var on = !!S.sel[t.id];
@@ -1427,7 +1452,7 @@
     else if (k === "u") takeBack();
     else if (grid()) { if (k === "enter") savePage(); else if (k === "a") flipAll(); else hit = false; }
     else if (S.tab === "single" && S.one) {
-      if (k === "enter") saveOne(); else if (k === "arrowright") skipOne(); else if (k === "e") editText(); else if (k === "d" && ourText()) tickText(!S.d.tick);
+      if (k === "enter") saveOne(); else if (k === "arrowright") skipOne(); else if (k === "delete") deleteOne(); else if (k === "e") editText(); else if (k === "d" && ourText()) tickText(!S.d.tick);
       else if (k === "a" || k === "n" || k === "w") { setO({ mode: { a: "all", n: "none", w: "within" }[k] }); preselect(); drawSide(); }
       else if (/^[1-9]$/.test(k) && S.one.tags[k - 1]) toggle(S.one.tags[k - 1].id); else hit = false;
     } else hit = false;
