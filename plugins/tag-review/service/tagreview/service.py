@@ -676,6 +676,28 @@ class Service:
         self.last_save = time.time()
         return {"action": act, "changed": sum(len(a["ids"]) for a in add), "removed": sum(len(a["ids"]) for a in rem), "texts": [r for r, x in texts.items() if x], "made": ch["made"]}
 
+    async def delete(self, row):
+        """Delete one picture or scene in Stash, with its file. This cannot be undone. Near copies stay."""
+        b = self.brain
+        if not 0 <= row < b.n or b.skip[row]:
+            raise ValueError("no such picture")
+        kind, i = int(b.kind[row]), int(b.id[row])
+        async with self.save_lock:
+            if i in await self.stash.current(kind, [i]):               # otherwise somebody was faster
+                await self.stash.destroy(kind, i)
+            await self.write(self._deleted, row, (kind, i))
+        return {"deleted": row}
+
+    def _deleted(self, row, key):
+        b = self.brain
+        self.wrote[key] = time.time()                                  # a sync that has read it just before must not bring it back
+        with self.store:
+            self.store.x("UPDATE items SET gone=1 WHERE row=?", (row,))
+        with b.lock:
+            b.gone[row] = True
+            b.version += 1
+        self.last_save = time.time()
+
     def _put(self, changes, there):
         """Our copy of who has which tag and performer."""
         for a in changes:
@@ -846,7 +868,8 @@ class Service:
         d = self.store.one("SELECT text, written, model FROM descs WHERE row=?", (row,))
         path = self.store.one("SELECT path FROM items WHERE row=?", (row,))[0]
         return {"item": dict(b.item(row), row=row, more=more, has=[{"id": i, "name": n} for i, n in names], who=who, desc=d and d[0],
-                             written=d[1] if d else 0, mine=bool(d and d[2] == "you"), file=os.path.basename(path or ""), **b.single(row, q.get("most") or 0)), "left": int(len(o))}
+                             written=d[1] if d else 0, mine=bool(d and d[2] == "you"), file=os.path.basename(path or ""), zip=bool(re.search(r"\.(zip|cbz)[/\\]", path or "", re.I)),
+                             **b.single(row, q.get("most") or 0)), "left": int(len(o))}
 
     async def details_of(self, row):
         """What Stash's details field holds right now. None: unknown, so nothing is written there."""

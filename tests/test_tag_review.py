@@ -25,7 +25,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."
 from tagreview import brain as B  # noqa: E402
 from tagreview import colors, describe, feats, filters, learn, people, recipes, scan  # noqa: E402
 from tagreview.service import Service  # noqa: E402
-from tagreview.stash import StashError  # noqa: E402
+from tagreview.stash import Stash, StashError  # noqa: E402
 from tagreview.store import Store  # noqa: E402
 
 
@@ -283,6 +283,10 @@ class FakeStash:
                 if tell:
                     tell(1)
 
+    async def destroy(self, kind, i):
+        self._step()
+        del self.items[i]
+
     async def details(self, kind, texts):
         for i, t in texts.items():
             self.items[i]["text"] = t
@@ -415,6 +419,67 @@ def test_saving_undo_and_sync():
 
     with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
         asyncio.run(go(d))
+
+
+def test_a_deleted_scene_does_not_hide_the_others():
+    async def go():
+        s, asked = Stash(types.SimpleNamespace(stash_url="", api_key="")), []
+
+        async def gql(query, v):
+            asked.append(v["i"])
+            if "7" in v["i"] or "20" in v["i"]:
+                raise StashError("scene with id 7 not found")
+            return {"findScenes": {"scenes": [{"id": i, "details": None, "tags": [], "performers": []} for i in v["i"]]}}
+        s.gql = gql
+        assert set(await s.current(1, list(range(1, 41)))) == set(range(1, 41)) - {7, 20}
+        assert len(asked) < 30 and await s.current(1, [7]) == {}
+
+        async def dead(query, v):
+            raise StashError("Stash does not answer")
+        s.gql = dead
+        try:
+            await s.current(1, [1, 2])
+            raise AssertionError("an error of Stash was swallowed")
+        except StashError:
+            pass
+    asyncio.run(go())
+
+
+def test_deleting_one():
+    async def go(folder):
+        _models(folder, np.random.default_rng(0))
+        stash = FakeStash(4)
+        s = _service(folder, stash)
+        await s.sync()
+        b = s.brain
+        row = {i: b.rowof[(0, i)] for i in range(1, 5)}
+        saved = await s.decide("solo", _votes([row[1], row[2]], 1), seen=[row[1], row[2]])
+        stash.fail = 0
+        try:
+            await s.delete(row[1])
+            raise AssertionError("an error of Stash was swallowed")
+        except StashError:
+            assert 1 in stash.items and not b.gone[row[1]]
+        old, asked = stash._item(1), time.time() - 1                       # a sync has read it just before
+        await s.delete(row[1])
+        assert set(stash.items) == {2, 3, 4} and b.gone[row[1]] and not b.gone[row[2]]
+        s._save_items([old], set(), asked)
+        assert b.gone[row[1]] and s.store.one("SELECT gone FROM items WHERE row=?", (row[1],))[0] == 1
+        await s.delete(row[1])                                             # already gone: no error
+        await s.undo(saved["action"])                                      # the copy gets its tag taken back, the deleted one stays gone
+        assert not stash.having(1) and set(stash.items) == {2, 3, 4}
+        b.skip[row[3]] = True
+        for bad in (row[3], -1, b.n):                                      # left out, or no such row
+            try:
+                await s.delete(bad)
+                raise AssertionError(bad)
+            except ValueError:
+                pass
+        assert set(stash.items) == {2, 3, 4}
+        await s.sync(True)
+        assert b.gone[row[1]]
+    with tempfile.TemporaryDirectory() as f:
+        asyncio.run(go(f))
 
 
 def test_created_things_and_removed_tags_can_be_undone():
