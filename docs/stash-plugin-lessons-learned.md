@@ -121,7 +121,31 @@ Notes from building the plugins in this repo against **Stash v0.32**. Where a no
 - **All icons of Font Awesome** (the free solid ones) are in `PluginApi.libraries.FontAwesomeSolid`, so a plugin needs no pictures of its own.
 - **There is no patchable `Lightbox` component.** Covering every image surface by patching is whack-a-mole. Beta Safe solves this with a proxy instead.
 - **Stash builds absolute media URLs from the request's `Host` header**, e.g. `paths.thumbnail = http://<host>/image/1/thumbnail?t=…`. A proxy must forward `Host` unchanged, and then all media URLs come back through the proxy (verified).
-- **A fresh Stash install shows a "Release Notes" modal** on the first page load. UI tests have to close it.
+- **A fresh Stash install shows a "Release Notes" modal** on the first page load. UI tests have to close it, or set `configureUISetting(key: "lastNoteSeen", value: 99999999)` before.
+- **The player:** `document.getElementById("VideoJsPlayer").player` is the video.js object. `patch.after("ScenePlayer", …)` is a good place to notice that a scene opens or closes. An element of your own that has to stay visible in fullscreen must move into `document.fullscreenElement`. There video.js restyles every `button`, so give yours at least two classes in the selector. `currentTime()` is refreshed only every 33 to 40 ms in Firefox, and in between it is old.
+- **Something that has to survive page changes** (a panel, a connection) does not belong into a route. Make a `div` on `document.body` and draw into it with `PluginApi.ReactDOMClient.createRoot`.
+- **Leaving the page of a scene quickly throws errors in Stash's own player** (`Cannot read properties of null`, `CustomElementRegistry`, v0.32). They also appear without any plugin.
+- **Custom fields of a scene** can be changed one by one: `sceneUpdate(input: {id, custom_fields: {partial: {name: "…"}}})` or `{remove: ["name"]}`. `configurePlugin`, however, replaces all settings of a plugin, so read them first and change only your part.
+
+## Two browsers that talk to each other through Stash (verified v0.32)
+
+- **`loggingSubscribe` sends log lines of all levels**, also trace lines that the log file never gets. If nothing was sent in the last second it is immediate (50 ms), otherwise the lines are collected for up to a second.
+- **`jobsSubscribe` never waits.** `runPluginTask(plugin_id, description: "…")` announces a new task with this text within 50 ms, even if the task itself has to wait behind a scan (then take it back with `stopJob`). Good for the few messages that are urgent, because every task starts the plugin once.
+- **A harmless query can carry a message:** its variables appear in the trace line of the SQL command, for example `findSceneByHash(input: {checksum: "…"})`. 3,000 characters pass. Starting a plugin operation for this is slower (0.3 to 1 s).
+- **WebRTC works on plain http pages** in Firefox and Chromium, and the log is enough for exchanging offer and answer. Browsers hide the local address behind a name (`….local`), so it works only inside one network segment.
+- Text from people who are not logged in can end up in a log, too. Accept only messages with a secret in them.
+
+## Bluetooth, USB and other things that need https
+
+- `navigator.bluetooth`, `navigator.serial`, `navigator.clipboard` and wake lock are missing on plain http pages. For one address this can be allowed (verified with Firefox 162, Chromium 159):
+  - Chromium: `chrome://flags/#unsafely-treat-insecure-origin-as-secure`, with protocol and port. For tests there is the switch of the same name.
+  - Firefox: `about:config` → `dom.securecontext.allowlist`, only the host. The entry has to be created as a string. Firefox has Web Serial, but no Bluetooth.
+  - Web Serial in Firefox also needs `dom.webserial.gated` on `false`. Otherwise it wants to install a "site permission" first, and refuses that without https and at IP addresses, at once and without a word (`NotFoundError` after 16 ms).
+- `localhost` is always allowed, so a test at `localhost` does not show this problem. Give the test Stash a name: `--host-resolver-rules=MAP stash.test [::1]` or Firefox's `network.dns.localDomains`.
+- **Devices for tests:** Chrome's DevTools have `BluetoothEmulation`, but only on the target of the browser itself (`/json/version`), and `DeviceAccess` for its list of devices. A characteristic with notifications needs the descriptor 2902. Firefox has `dom.webserial.testing.enabled`.
+- **Real windows without disturbing anybody** (Windows): a browser without a window refuses fullscreen and shows none of its own questions. `CreateDesktopW` makes a second, invisible desktop, and `CreateProcessW` with `lpDesktop` starts a browser there. `PrintWindow` takes pictures of it, and `PostMessageW` (after `SetThreadDesktop`) sends real clicks and keys. Firefox needs one such click before it has the focus.
+- **`Esc` in fullscreen never reaches the page.** The browser keeps it, and the page only sees `fullscreenchange` (verified in Opera, Edge and Firefox).
+- Timers in a hidden tab run once a second. A timer in a worker does not have this problem.
 
 ## HTTP, auth and media routes
 
