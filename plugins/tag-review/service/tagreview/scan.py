@@ -97,6 +97,7 @@ class LookEngine:
                     break
                 await asyncio.sleep(0.5)
             await self.svc.describer.stop()
+        await self.svc.funscript.room(self)
         dev = self.o["device"]
         if dev == "auto":
             dev = self.svc.store.get("device") or "auto"
@@ -151,6 +152,7 @@ class LookEngine:
             except TimeoutError:
                 self.proc.kill()
         self.proc = None
+        self.svc.funscript.guests.discard(self)
 
 
 class TextEngine:
@@ -169,6 +171,7 @@ class TextEngine:
     async def start(self):
         dev = self.o["device"] if self.o["device"] != "auto" else self.svc.store.get("device") or "gpu"
         self.svc.describer.scan = True
+        await self.svc.funscript.room(self)
         await self.svc.describer.start(dev != "cpu", self.o["cores"])
         self.device = "cpu" if dev == "cpu" else "gpu"
 
@@ -196,6 +199,7 @@ class TextEngine:
         self.svc.describer.scan = False
         if self.svc.describer.idle():                         # otherwise the page still needs it
             await self.svc.describer.stop()
+        self.svc.funscript.guests.discard(self)
 
 
 class Scan:
@@ -448,6 +452,8 @@ class Scan:
                     end = clock(o["until"], begin)
                     self.svc.store.put("scan_until", end)
                     wait = "time"
+                elif self.svc.funscript.wants:
+                    wait = "funscript"
                 elif o["idle"] and self.svc.viewer.active():
                     wait = "viewer"
                 elif shutil.disk_usage(self.svc.cfg.data_dir).free < 2e9:

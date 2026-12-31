@@ -21,6 +21,9 @@ Notes from building the plugins in this repo against **Stash v0.32**. Where a no
 - **Stash runs jobs strictly one after another.** A plugin task must never wait for a job queued after it, such as a scan it started itself, because that deadlocks.
   - Pattern: the task starts `metadataScan` and ends. The follow-up work is a second `runPluginTask` queued after the scan.
 - **For interactive UI calls use `runPluginOperation`** (a synchronous GraphQL mutation that returns the output). It does not go through the job queue.
+  - It also works for a service with the API key: the plugin gets a session cookie of that user (verified v0.32). A call takes about 0.4 s. An `{"error": …}` of the plugin arrives as a normal GraphQL error.
+  - That is the way to **write a file next to a video** from a service that may only write into its own folder: Stash has the rights, and the path comes from Stash. Pass the scene's id, never a path.
+  - `server_connection.Host` is the address Stash listens on. If it is not `0.0.0.0`, `127.0.0.1` may not answer.
 - **Each task or operation starts a new process.** Never load heavy things like ML models per call, since that costs seconds. Heavy or long-running work goes into a separate service. Beta Safe's helper is the example.
 - **Stopping a raw-interface task in Stash kills its process without a signal** (no SIGTERM handler runs, verified in v0.32). Work a task delegated to a service must therefore be cancelled by the service: the task pings every 2 s, and the service stops the work when the pings stop for ~15 s (Beta Safe batches).
 - **Stash merges identical files into one item with several files** (same checksum). Code that goes by file path, e.g. folder-based imports, has to look at every entry of `visual_files` / `files`, not only the first.
@@ -45,6 +48,7 @@ Notes from building the plugins in this repo against **Stash v0.32**. Where a no
   - It uses Stash's only writing connection, also for a `SELECT`. So keep it short: while it runs, nothing can be saved. The other way round, saves in the background did not slow it down noticeably.
   - `execSQL` next to it can change anything. Never put text from a filter or an address into the SQL.
   - An error message repeats the whole SQL and all arguments first. The reason is at the end.
+- **`INCLUDES` on a text means "one of these words"** (verified): `path INCLUDES "Clip number"` also finds "Upright phone clip.mp4".
 - **`NATURAL_CI` never says "equal"**, not even for two equal names. So a second sort column after it has no effect, and items with equal titles can change places between two pages. That is Stash's own behaviour.
 - **`NOT: {…}` around a filter is not simply the rest:** items with an empty field are in neither of the two.
 - **`is_missing: "galleries"`** finds pictures without a gallery, `has_markers: "true"` scenes with markers (a string, not a boolean).
@@ -67,6 +71,7 @@ Notes from building the plugins in this repo against **Stash v0.32**. Where a no
 
 ## Scenes, markers and video (verified v0.32)
 
+- **Funscripts** (verified): Stash takes `<video name>.funscript` in the same folder. After writing or deleting one, `metadataScan(input: {paths: [<the video>]})` updates `interactive`, and `metadataGenerate(input: {sceneIDs: […], interactiveHeatmapsSpeeds: true, overwrite: true})` draws the heatmap again. Without `overwrite` the old one stays.
 - **Markers:** `sceneMarkerCreate(input: {title!, seconds!, end_seconds, scene_id!, primary_tag_id!, tag_ids})`. The title may be empty, the page then shows the tag. Stash also accepts a marker behind the end of the video, so check that yourself.
 - **The small preview clips of new markers** only appear after *Generate → Marker Previews*.
 - **What a browser can play** is in `findScene { sceneStreams { url mime_type label } }`. *Direct stream* is the file itself. It is missing if a browser cannot play the sound of the file. All others are converted while you watch.
@@ -92,6 +97,8 @@ Notes from building the plugins in this repo against **Stash v0.32**. Where a no
   - Stash's server only knows its own conditions. A `custom_fields` condition (`filter.makeCriterion("custom_fields")`, `filter.replaceCriteria(…)`) with a name of your own survives in the address, the labels and saved filters. A wrapper around `window.fetch` can then answer the lists that contain it.
   - Changing a filter replaces the entry in the browser's history, so "back" leaves the list instead of undoing the filter.
   - Do not answer with HTTP 401 on your own: Stash's page then goes to `/login`, which sends a logged-in user straight back, for ever.
+- **Own entry in the "…" menu of the scene list** (verified): the menu itself cannot be patched. `patch.after("SceneList")` knows `selectedIds`, and a React portal puts the entry into `.scene-list-operations-dropdown`. That menu hangs on `document.body` and is replaced by a new one when the first item is selected, so watch the body with a `MutationObserver`. `document.body.click()` closes it.
+- **Own tab on the page of a scene** (verified): `patch.before("ScenePage.Tabs")` adds a `Nav.Link`, `patch.before("ScenePage.TabContent")` a `Tab.Pane` with the same `eventKey` (both from `PluginApi.libraries.Bootstrap`). The second one also gets `scene` and `setTimestamp`, which moves the player.
 - **`patch.instead(name, fn)`:**
   - `fn` receives the original render arguments, with `next` as the **last** argument. Use `args.pop()`.
   - Render the original as its **own component**, e.g. `e(Player, {next, args})` where `Player = p => p.next.apply(null, p.args)`.
@@ -149,6 +156,8 @@ Notes from building the plugins in this repo against **Stash v0.32**. Where a no
   - The service user needs the groups `render` and `video`.
   - It also offers the software renderer as an "adapter", which is 30 times slower than the processor. Measure each adapter before using it.
   - Run the model in a process of its own: a driver crash takes the process with it.
+  - Compare every new model with the processor before you trust the card. In 0.6.0 of the package a variable of the attention shader is not reset between two blocks of keys, so a little of one block gets into the next. Seen with Mesa's Vulkan for processors; for a 12-layer ViT it was harmless (correlation with the processor 0.99999).
+  - Mesa's Vulkan for processors (`mesa-vulkan-drivers`, lavapipe) shows without a graphics card whether every operation exists, whether the result is right and how much memory it takes (the card's memory is the process's there). It says nothing about speed.
 - **A copy of Stash's data in your service has a race.** The service asks Stash for changes, the user saves something, and then the older answer arrives and overwrites the newer state. Remember when you wrote each item, and ignore answers that were asked for before that.
 - **A long calculation in numpy blocks other threads** when it consists of many small steps. Give it an executor with one thread of its own, and hand over the finished result under a lock.
 - **Keep data outside the plugin folder**, because plugin updates replace that folder. Use `/var/lib/<name>` or `<config dir>/plugin_data/<id>`.

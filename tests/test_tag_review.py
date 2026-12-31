@@ -1802,6 +1802,7 @@ class FakeService:
         self.brain, self.store, self.viewer = FakeBrain(n), FakeStore(), scan.Viewer(5)
         self.settings, self.cfg = {"faces": False}, types.SimpleNamespace(data_dir=tempfile.gettempdir())
         self.describer = types.SimpleNamespace(available=lambda: False, running=lambda: False, asked=0)
+        self.funscript = types.SimpleNamespace(wants=False)
         self.close = []
         self.people = types.SimpleNamespace(rebuild=lambda: None)
         self.order, self.bad, self.missing, self.known = [], [], [], []
@@ -1905,6 +1906,21 @@ def test_amount_and_order():
         assert all(s.brain.kind[r] == 1 for r in s.order[20:]) and len(s.order) > 20
         await _run(60, {}, s)
         assert sorted(s.order) == [r for r in range(60) if r != 3], "everything once, the left-out one never"
+    _with_fakes(go)
+
+
+def test_a_scan_makes_room_for_funscripts():
+    async def go():
+        s = FakeService(60)
+        s.funscript.wants = True
+        _, c = await _run(60, {}, s, wait=False)
+        assert await _until(lambda: c.s["state"] == "paused") and c.s["why"] == "funscript" and not s.order
+        c.hurry([7])                                                  # new imports still do not wait
+        assert await _until(lambda: s.order == [7])
+        CLOCK.off += 10
+        assert await _until(lambda: not c.engine.up), "the scanner gives the graphics card back"
+        s.funscript.wants = False
+        assert await _until(lambda: c.s["state"] == "done") and len(s.order) == 59
     _with_fakes(go)
 
 

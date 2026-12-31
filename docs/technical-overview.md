@@ -307,7 +307,7 @@ Read-only status page `/stack-hub` for the services around Stash. Stdlib only.
 
 ## 6. Tag Review (`tag-review`)
 
-**What it does:** suggests tags and performers for every picture and scene, learns from the answers, optional descriptions. On top of that: an inbox for new imports, naming unknown people, scene markers, galleries from loose pictures, a check of old tags, a map of the library, answering by swiping. User docs: [plugins/tag-review/README.md](../plugins/tag-review/README.md). The heavy part is an own service, because it keeps scores for the whole library in memory (a plugin process per call could not).
+**What it does:** suggests tags and performers for every picture and scene, learns from the answers, optional descriptions. On top of that: an inbox for new imports, naming unknown people, scene markers, galleries from loose pictures, a check of old tags, a map of the library, answering by swiping, and funscripts for chosen scenes. User docs: [plugins/tag-review/README.md](../plugins/tag-review/README.md). The heavy part is an own service, because it keeps scores for the whole library in memory (a plugin process per call could not).
 
 ```
 browser (route /tag-review) ──POST /api/<name>──► service :9996 (aiohttp, systemd) ──GraphQL──► Stash
@@ -344,13 +344,14 @@ Since 0.3 every tab has a module of its own. `POST /api/inbox.page` calls `do_pa
 | Check | `check.py` | `check.js` |
 | Map | `atlas.py`, `layout.py` (from fingerprints to places) | `map.js` |
 | Statistics | `stats.py` | `stats.js` |
+| Funscripts | `funscript.py`, `funworker.py`, `goblin/`, `../../task.py` | `funscripts.js` |
 | all others | `service.py`, `brain.py` | `tag-review.js` |
 
 Stash sends all page files as one script, in the order of the yml. Each part adds a function to `window.TagReviewParts`. `tag-review.js` comes last, calls it with its helpers (`kit`) and gets back `{page, load, hide, key, …}`.
 
 ### Rules that must stay
 
-- **Only `decide()`, `undo()` and `details()` write to Stash**, all on a click. A scan never does.
+- **Only `decide()`, `undo()` and `details()` write to Stash**, all on a click. A scan never does. The only other thing that leaves the service is a finished [funscript](#funscripts).
 - **An action records only what it changed itself** (Stash is asked before every save), so undo never removes an older tag.
 - **What is created is created by `decide(make=…)`**, together with the tags and names of the same click, and is noted piece by piece. Undo takes away exactly that. A marker that was moved, a gallery that got more pictures or a performer that is used elsewhere by now stays.
 - **Undo asks first when the last step was not made in this browser tab.** Otherwise the key U on a freshly opened page silently takes back something from yesterday.
@@ -439,6 +440,29 @@ service/colors.py    scan: thumbnail or sprite ──► histogram (one byte for
 - **Colors** are compared in OKLab, with the saturation relative to the brightness and compressed, so that red in the shade is still red and skin is not. `space()` and `reach()` exist in Python and in JS (for the bright part of the wheel): change both. Another way to count needs a new `VERSION`, then everything is looked at again.
 - **The scan** has two processes (nice 19) that exist only while there is something to do. An item is looked at again when its path, size or length changes. Scenes without a sprite (cover only) and broken pictures are tried again once a day.
 - A range from 0 to 100 % deviation was chosen with 1,500 pictures of a real library: at 40 % red matches 1.4 %, blue 0.7 %; a wider range would soon match nearly everything.
+
+### Funscripts
+
+```
+funscript.py   queue (table funscripts), night hours, filter ──► one process per scene: funworker.py
+                 copy    30 fps, 480 to 576 lines (VR: a flat 16:9 picture out of one eye)                 ffmpeg
+                 cuts    TransNetV2                                                                        processor
+                 scout   samples of the whole video: which part of the picture for which part of the video  card
+                 read    V-JEPA 2.1 ViT-B: 36,864 bytes for every frame. 112.5 passes per minute of video  card, nearly all of the time
+                 write   GoblinScript's small models, then its rules turn their curves into strokes         processor
+               ──► runPluginOperation ──► task.py inside Stash ──► <video>.funscript ──► metadataScan + heatmap
+```
+
+- **Models and rules are GoblinScript's** (pack `v0.5.1`, MIT). `goblin/` is a port of the parts that are needed, everything else (window sizes, crops, brightness, copy) follows the original because the models were trained and measured that way. Do not "improve" single steps.
+- **The encoder is converted once** (`goblin/model.py`): the original file has a packed attention, a 3D convolution and 16-bit floats, which older cards cannot run over Vulkan. The same weights are written down with three inputs for the attention, a 2D convolution and 32-bit floats. Compared with the original on the processor: correlation 0.99998, 6 % of the output bytes differ, by one step. A pass takes at most 2.3 GB of the card's memory (measured with lavapipe).
+- **The card is checked for this model of its own**, every time it is loaded: a test picture has to give the same as on the processor (`SAME = 0.9999`; the processor's answer is kept in `check.npy`). There is no fallback to the processor: a pass would take over a minute there.
+- **Everything finished is kept** in `/var/lib/tag-review/funscripts/<scene>/` (list at the top of `funworker.py`), so the worker can be ended at any moment. Four stops at different places gave the same strokes as one run without. When it is done only `tracks.npz` and `script.json` stay, a few MB per hour of video.
+- **Who gets the card:** in its hours `Funscripts.wants` is true and a scan pauses (`wait = "funscript"`). Whoever needs the card for a moment (new imports, a close look, a description) calls `room()`, the worker ends after its current pass, and goes on when all guests have left.
+- **Whose fault is it?** A broken video fails, the next one follows. Trouble with the card, with Stash or a missing `ffmpeg` keeps the scene in the queue and is tried again later. Three crashes in a row without progress count as the video's fault.
+- **`task.py` writes the file**, because the service may write into its own folder only and Stash can write to the videos. It gets the scene's number, never a path. Our scripts carry a checksum of their strokes, so an edited one counts as somebody else's and is never touched.
+- **A request must not have a field called `filter`** unless it means "only what matches": `Server.only()` reads it for every module. The filters for the nights are therefore called `fill`.
+- Stash's pages: "Create funscripts…" is a portal into the menu of the scene list, the tab on the scene's page comes from `patch.before` on `ScenePage.Tabs` and `ScenePage.TabContent`.
+- Tests: `tests/test_funscript.py`. The strokes are compared with those of the original Python code (`funscript_style.json`), the queue runs with a stand-in for the worker (`fake_funworker.py`). `TAG_REVIEW_FUNSCRIPT_DEVICE=cpu` lets the real worker run without a card.
 
 ### Speed: nobody waits
 
