@@ -36,6 +36,7 @@ from .swipe import Swipe
 log = logging.getLogger("tag-review")
 SETTINGS = {"leave_out": [], "faces": True, "idle_minutes": 5, "details": False, "rush": True, "inbox_from": 0, "no_markers": [],
             "allowed": [],                                             # ids of tags that recipes.why_never() blocks and the user has allowed
+            "words_off": [], "words_own": [],                          # recipes.WORDS that do not block any more | words the user has added
             "mute": [], "hide": []}                                    # genders (people.GENDERS): never asked about | their pictures are not shown
 PLACE = {"tag_ids": ("item_tags", "tag"), "performer_ids": ("item_perfs", "perf")}         # Stash's name of a field -> our table and column
 
@@ -69,6 +70,7 @@ class Service:
         self.settings = dict(SETTINGS, **(self.store.get("settings") or {}))
         self.viewer.minutes = self.settings["idle_minutes"]
         self.brain.allowed = set(self.settings["allowed"])
+        self.brain.rules = recipes.Rules(self.settings["words_off"], self.settings["words_own"])
         self.people.mute, self._shown = set(self.settings["mute"]), None
         self.quick, self.heavy, self.saver = ThreadPoolExecutor(2), ThreadPoolExecutor(1), ThreadPoolExecutor(1)    # pages | learning, scan results | decisions
         self.save_lock, self.sync_lock = asyncio.Lock(), asyncio.Lock()
@@ -894,6 +896,13 @@ class Service:
         self.settings["allowed"] = sorted(self.brain.allowed)
         self.store.put("settings", self.settings)
 
+    async def words(self, off, own):
+        """Which words in a name keep a tag from being suggested. Raises ValueError before anything has changed."""
+        known = [w for k in recipes.WORDS.values() for w in k]
+        off, own = [w for w in known if w in off], recipes.clean_words(own)
+        await self.slow(self.brain.set_rules, recipes.Rules(off, own))
+        self.settings.update(words_off=off, words_own=own)
+
     async def switch(self, ids, on):
         """Many tags at once. The first time, every new sentence has to be encoded, which takes a moment."""
         def tell(k, n):
@@ -970,7 +979,7 @@ class Service:
                    undo=u and {"id": u[0], "label": u[1], "ts": u[2]}, faces=self.people.F, describer=self.describer.available(),
                    describer_fast=self.store.get("device") != "cpu",
                    inbox=self.inbox.count() if b.ready else None, private=sum(v["private"] for v in self.people.info.values()),
-                   genders=dict(Counter(gender(v["gender"]) for v in self.people.info.values())), job=self.job, slow_by=self.slow_by, pace=round(self.pace, 3))
+                   genders=dict(Counter(gender(v["gender"]) for v in self.people.info.values())), words=dict(recipes.WORDS, fixed=recipes.FIXED), job=self.job, slow_by=self.slow_by, pace=round(self.pace, 3))
         w = dict(self.store.q("SELECT written, COUNT(*) FROM descs GROUP BY written"))
         out.update(descs=sum(w.values()), descs_open=w.get(0, 0), descs_in=w.get(1, 0))
         return out

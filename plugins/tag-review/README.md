@@ -223,7 +223,11 @@ A processor from 2014 manages about 1 picture per second, a graphics card from 2
 
 One line per tag: is it on, how many suggestions are open, how right they are, and what the AI looks for (labels and a sentence, both can be changed). *Switch on all …* switches on everything that is shown in the list, for example all tags you have used at least 20 times. Hundreds of tags at once are fine: 650 tags for 260,000 items take about a minute, once. *Rows on a page* sets how many tags are shown at a time (50 to 1,000, or all).
 
-A dash instead of a checkbox means that the tag is not suggested, because a picture often cannot show it: "Candid", "Asian", "MILF", "Girlfriend", "4K". Click **Allow** in its line to get the checkbox, then switch it on. *Switch on all …* leaves out what you have not allowed. *Block again* takes it back, your answers stay. The AI only has the name to start with, so give it a better sentence with *Change*. Only tags with a word about minors or youth in the name or an alias ("Teen", "Schoolgirl") have no such button.
+A dash instead of a checkbox means that the tag is not suggested, because a picture often cannot show it: "Candid", "Asian", "MILF", "Girlfriend", "4K". Click **Allow** in its line to get the checkbox, then switch it on. *Switch on all …* leaves out what you have not allowed. *Block again* takes it back, your answers stay. The AI only has the name to start with, so give it a better sentence with *Change*.
+
+Which words block a tag is listed under **Scan & rules → Rules → Words that block a tag**. Click a word there to switch it off or on, or add your own (`wor*` stands for any ending). Your own words block every tag that has them in its name. When a word starts to block, its tags are switched off and your answers stay; when it stops, switch the tags on here.
+
+Only tags with a word about minors or youth in the name or an alias ("Teen", "Schoolgirl") have no *Allow* button. Those words are shown in the same place, but they cannot be switched off.
 
 ## Statistics
 
@@ -238,7 +242,7 @@ A small language model (Qwen3.5 2B, run by llama.cpp) writes two or three senten
 ## What it never does
 
 - It never tags, names, marks or creates anything by itself. It only proposes.
-- It never suggests tags about **minors or youth** ("Teen", "Schoolgirl"). Tags about somebody's age, origin or family, about who somebody is ("MILF", "Asian", "Girlfriend"), about how a picture came about ("Candid") or about files ("4K") are suggested only if you [allow](#tags) them. The AI judges by looks alone, so it is often wrong there.
+- It never suggests tags about **minors or youth** ("Teen", "Schoolgirl"). Tags about somebody's age, origin or family, about who somebody is ("MILF", "Asian", "Girlfriend"), about how a picture came about ("Candid") or about files ("4K") are suggested only if you [allow](#tags) them or switch their word off. The AI judges by looks alone, so it is often wrong there.
 - Under **Rules** you can name tags for **private people**. Everything with such a tag is left out completely: no suggestions, no names, no descriptions. Performers who appear there are never suggested.
 - Under **Rules** you can also choose by **gender** (men, trans, no gender set, women, intersex and non-binary), with two switches that do not depend on each other:
   - *Don't ask about them*: they are not suggested or listed anywhere, and Swipe does not ask about them. Pictures with them still show up, for the tags and for the others in them. To enter such a name by hand, type the whole name.

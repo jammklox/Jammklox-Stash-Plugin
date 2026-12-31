@@ -226,6 +226,9 @@ img.tgr-media { cursor: zoom-in; }
 .tgr-hist2 > div { display: flex; gap: 0.7rem; align-items: center; padding: 0.15rem 0; }
 .tgr-hist2 .gone { opacity: 0.5; }
 
+.tgr-words > label { display: block; margin: 0.8rem 0 0.3rem; }
+.tgr-word:not(.on) { text-decoration: line-through; opacity: 0.5; }
+
 /* statistics: tables beside each other, charts below, on very wide screens next to them. The three colors stand for tags,
    performers and descriptions everywhere on the page and were checked for color blindness on the card's background. */
 .tgr-stats { --tags: #3f9fe0; --names: #e76624; --texts: #12a37f; display: flex; flex-direction: column; gap: 0.8rem; padding-bottom: 1rem; transition: opacity 0.2s; }

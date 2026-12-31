@@ -676,6 +676,64 @@ def test_allow_a_blocked_tag():
         asyncio.run(go(d))
 
 
+def test_words_can_be_changed():
+    R = recipes.Rules
+    assert not recipes.why_never("Candid", (), R(["candid"])) and recipes.why_never("Candid Asian", (), R(["candid"])) == "who"
+    assert recipes.why_never("Beach", (), R((), ["beach"])) == "own" and recipes.why_never("Feetish", (), R((), ["feet*"])) == "own"
+    assert not recipes.why_never("Feetish", (), R((), ["feet"]))
+    everything = R([w for k in recipes.WORDS.values() for w in k])
+    for w in recipes.FIXED:                                                      # no setting reaches these
+        assert recipes.why_never(w.replace("*", ""), (), everything) == "locked", w
+    assert recipes.why_never("18 years old", (), everything) == "locked"
+    assert recipes.why_never("Candid", ["schoolgirl"], everything) == "locked" and not recipes.why_never("Candid", (), everything)
+    assert recipes.clean_words([" Foo  Bar ", "foo bar", "wor*"]) == ["foo bar", "wor*"]
+    for bad in ("*", "a", "a*", "", "x*y", "x" * 41):
+        try:
+            recipes.clean_words([bad])
+        except ValueError:
+            continue
+        raise AssertionError(bad)
+
+
+def test_words_setting():
+    from tagreview.server import Server
+
+    async def go(d):
+        _models(d, np.random.default_rng(0))
+        S = FakeStash(12)
+
+        async def tags():
+            return [(1, "Bikini", [], 0), (3, "Candid", [], 0), (4, "Teen", [], 0)]
+        S.tags = tags
+        s = _service(d, S)
+        s.brain.text = types.SimpleNamespace(encode=lambda t: np.ones((len(t), 768), np.float32))
+        await s.sync()
+        server, T = Server(s), s.brain.tags
+        await server.do_settings({"words_off": ["candid", "teen", "teens"]}, None)
+        assert s.settings["words_off"] == ["candid"] and T[3].never == "" and T[4].never == "locked"
+        await server.do_tag({"ids": [1, 3, 4], "on": True}, None)
+        assert T[1].on and T[3].on and not T[4].on
+        await s.decide("batch", _votes([0, 1], 1))
+        try:
+            await server.do_settings({"words_own": ["*"]}, None)
+            raise AssertionError("accepted")
+        except ValueError:
+            assert T[1].on and s.settings["words_own"] == []
+        await server.do_settings({"words_own": ["Bikini"]}, None)
+        assert T[1].never == "own" and not T[1].on and T[3].on
+        assert s.store.one("SELECT COUNT(*) FROM answers WHERE tag=1")[0] == 2       # the answers stay
+        again = _service(d, S)
+        assert again.brain.tags[1].never == "own" and again.brain.tags[3].on and not again.brain.tags[3].never
+        await server.do_tag({"id": 1, "allow": True}, None)
+        assert T[1].never == ""                                                     # one tag beats the word
+        await server.do_settings({"words_off": []}, None)
+        assert T[3].never == "who" and not T[3].on and s.settings["words_own"] == ["bikini"]
+        s.describer = types.SimpleNamespace(available=lambda: False)
+        assert "teen*" in s.state()["words"]["fixed"]
+    with tempfile.TemporaryDirectory() as d:
+        asyncio.run(go(d))
+
+
 def test_genders_not_asked_about_and_not_shown():
     from tagreview.server import Server
 

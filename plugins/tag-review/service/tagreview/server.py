@@ -319,6 +319,8 @@ class Server:
 
     async def do_settings(self, q, req):
         s, old = self.svc.settings, list(self.svc.settings["leave_out"])
+        if "words_off" in q or "words_own" in q:
+            await self.svc.words(q.get("words_off", s["words_off"]), q.get("words_own", s["words_own"]))
         if "leave_out" in q:
             s["leave_out"] = sorted({str(x).strip() for x in q["leave_out"] if str(x).strip()}, key=str.lower)
         for k in ("faces", "rush"):
