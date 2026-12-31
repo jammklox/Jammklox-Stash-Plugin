@@ -267,7 +267,7 @@ UI (ui/image-duplicates.js, route /image-duplicates)
 | `merge.py` | `merge_payload` (pure): union of tags/performers/URLs, manual galleries only (`manual_galleries`), max rating, organized OR, fill empty title/code/details/photographer/date/studio, O-count sum. `merge` = `imageUpdate` + `imageIncrementO` × n (capped at 1000) + `imagesDestroy(delete_file, delete_generated, destroy_file_entry)` |
 | `store.py` | `results.json` (groups, info, `done` group keys, `removed` ids), `status.json` (state running/done/error; `stale` after 120 s without update, because Stash kills stopped tasks without a signal), `ignored.json` (sets of ids; a group is dropped if it lies completely inside one) |
 | `stash_api.py` | GraphQL client, `iter_image_hashes`, `generate_phashes` |
-| `ui/image-duplicates.js` | page, group cards, compare overlay (keys ← → K X Esc), auto-select rules, `T(en, de)` language like the importer, nav entry via `MainNavBar.MenuItems` |
+| `ui/image-duplicates.js` | page, group cards, compare overlay (keys ← → K X Esc), one-by-one mode (`#review`, state in `R`), auto-select rules, `T(en, de)` language like the importer, nav entry via `MainNavBar.MenuItems` |
 
 ### Group keys and selection
 
@@ -275,6 +275,15 @@ UI (ui/image-duplicates.js, route /image-duplicates)
 - The UI never ticks zip images automatically (Stash can't delete their files).
 - Auto-keep (`autoSelect`): `RULES` give each image a score (higher = keep). The order is the first rule, the second stage ("then, if equal"), then the fixed fallbacks resolution, size and oldest. `quality` ("least loss") = full-resolution tier (within 2 % of the group's most pixels), then format rank (lossless 2, lossy 1, GIF 0), then bits per pixel. Both rules are kept in localStorage (`idc-keepRule`, `idc-keepRule2`).
 - The info text under a picture opens `/images/<id>` in a new tab (`window.open`), so the selections on the page are kept.
+
+### One-by-one mode
+
+- `S.review` is on while the address has `#review`. Then `render()` draws only `renderReview()`. The browser's back button ends the mode (`onPopState`).
+- `R.queue` holds the next groups. Every decision takes its group off the server's list, so `fillQueue` always reads from page 1 and leaves out what is in `R.handled`.
+- A decision goes to `R.pending` with all its arguments and is sent after `UNDO_MS`. `R.chain` sends one call at a time, because each one rewrites `results.json`. If a call fails, the group comes back **behind** the one on the screen.
+- `render()` does nothing while a finger is down or a card flies away (`R.drag`, `R.flying`) and is made up for afterwards.
+- `R.imgs` keeps the `<img>` elements over renders, so switching doesn't flicker. The pictures of the next group are loaded early.
+- Groups with less than two images left (deleted outside the plugin) are dismissed when they are loaded (`fetchGroups`).
 
 ### Debugging
 
