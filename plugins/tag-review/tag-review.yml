@@ -1,6 +1,6 @@
 name: Tag Review
 description: Suggests tags, performers, scene markers, galleries and descriptions, and lets you confirm them quickly - in a grid, one by one, by swiping on the phone or on a map of your library. An inbox for new imports, unknown people to name once, a check of your old tags, and statistics about how reliable it is. Adds a color filter to the sidebar of Stash's Images and Scenes pages. Makes funscripts for chosen scenes at night (needs a graphics card). Learns from your answers and never changes your tags without a click. Runs on your own machine and needs the Tag Review service (one-time sudo bash setup.sh).
-version: 0.11.0
+version: 0.11.1
 url: https://github.com/jammklox/Jammklox-Stash-Plugin
 
 exec:                                  # the service asks Stash to put a finished funscript next to its video
