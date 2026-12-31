@@ -59,6 +59,7 @@ Notes from building the plugins in this repo against **Stash v0.32**. Where a no
 - **`imagesDestroy(delete_file: true)` never deletes files inside zip archives.** The image is gone from Stash, but the zip stays as it is. A normal rescan skips the unchanged zip, so the image only comes back once the zip changes.
 - **One deleted id makes `findScenes(ids: …)` fail as a whole** ("scene with id 1 not found"), so nothing comes back for the others either. Search for it by halves, or ask for each one alone.
 - **Without `delete_file`, removed images come back with the next scan.** The file is still in the library.
+- **`findImages(ids: […])` fails completely if one of the images no longer exists** ("image with id 61 not found", `data: null`). `findImage(id)` answers `null` instead, so several of them with aliases in one query are the way around it (verified).
 - **Thumbnails can be empty files.** Stash then answers `/image/{id}/thumbnail` with 200, `image/jpeg` and 0 bytes, although the original is fine (seen on 0.2 % of a big library). Code that reads thumbnails needs the original as a fallback, in the page through `img.onerror`. Stash makes a new thumbnail once the empty file is deleted.
 - **`bulkImageUpdate` / `bulkSceneUpdate` with `tag_ids: {ids, mode: ADD | REMOVE}`** changes tags without reading them first, so nobody else's change gets lost. The same works for `performer_ids` (verified).
 - **Image phashes** (Generate → "Image perceptual hashes", since v0.31) are fingerprints of type `phash` on the `ImageFile`: `fingerprint(type: "phash")` returns 16 hex digits.
@@ -116,6 +117,7 @@ Notes from building the plugins in this repo against **Stash v0.32**. Where a no
 - **On phones (up to 576 px) Stash's menu bar is at the bottom.** It is `position: fixed`, and the body gets `padding-bottom` instead of `padding-top`. Everything of yours that sticks to the lower edge disappears behind it. Read the padding of `body` instead of assuming a number, also after a resize.
 - **The window scrolls, not your container.** Stash's pages have no scrolling area of their own.
 - **Open an overlay on `click`, not on `pointerup`.** On a phone the browser sends its `click` after that, and it hits whatever is there by then: your new overlay, which closes again at once.
+- **Swiping with pointer events:** call `setPointerCapture` only after the finger has moved a few pixels. A captured pointer sends its `click` to the capturing element, and buttons inside it stop working. Also set `touch-action: none`, and treat `pointercancel` as "nothing happened".
 - **All icons of Font Awesome** (the free solid ones) are in `PluginApi.libraries.FontAwesomeSolid`, so a plugin needs no pictures of its own.
 - **There is no patchable `Lightbox` component.** Covering every image surface by patching is whack-a-mole. Beta Safe solves this with a proxy instead.
 - **Stash builds absolute media URLs from the request's `Host` header**, e.g. `paths.thumbnail = http://<host>/image/1/thumbnail?t=…`. A proxy must forward `Host` unchanged, and then all media URLs come back through the proxy (verified).

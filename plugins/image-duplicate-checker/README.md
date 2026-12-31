@@ -40,7 +40,27 @@ On a large library this takes hours. Images that have no phash yet are skipped, 
    - **Not duplicates**: never shows exactly these images as a group again. If a new image joins them, the group comes back.
    - **Skip**: hides the group until the next search.
    - Click a picture to compare at full size, side by side with the kept one. Keys: `← →` browse, `K` keep this, `X` toggle remove, `Esc` close.
-5. **Merge all on this page** does *Merge & remove* for every group on the page with its current selection, after one confirmation.
+5. **Review one by one** (top right) shows a single group on the whole screen, see below.
+6. **Merge all on this page** does *Merge & remove* for every group on the page with its current selection, after one confirmation.
+
+### One by one (phone and PC)
+
+**Review one by one** goes through the groups one at a time, on the full screen. It is made for swiping on the phone and has keys for the PC. The address `/image-duplicates#review` opens it directly.
+
+| Swipe | Button | Key | |
+|---|---|---|---|
+| right | Merge | `M` | copies the metadata into the kept image, then deletes the copies marked REMOVE |
+| left | Skip | `S` | hides the group until the next search |
+| up | Not duplicates | `N` | never shows these images as a group again |
+| | Remove only | `D` | deletes without copying metadata |
+| | Undo | `U` | takes the last decision back |
+
+- **There is no question before deleting, but an undo.** A decision is sent to Stash 6 seconds later. Until then nothing is changed or deleted, and *Undo* brings the group back. Going back to the list sends everything that still waits at once. If you close the browser tab before that, the waiting groups stay open.
+- **Tap a picture** (`Space`) to see it alone, tap again to switch between the two copies. Pinch or use the mouse wheel to zoom. The zoom stays when you switch, so you compare the same spot.
+- **Keep this** (`K`) keeps the other copy. Tap **REMOVE** (`X`) to leave a copy untouched.
+- **Groups with more than two images** have a row of small pictures. Tap one to compare it with the kept image (`← →`). A swipe always decides the whole group.
+- The gear has the sort order, the keep rules, *Delete files from disk* and *What to merge*. They are the same settings as in the list.
+- On phones the browser goes to full screen where it can (not on iPhones). The button at the top switches it off for good.
 
 ### What a merge copies (toolbar → *What to merge*)
 
