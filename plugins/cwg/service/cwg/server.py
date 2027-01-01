@@ -20,6 +20,7 @@ from PIL import Image
 
 from . import colors as C
 from . import masks as K
+from . import mimic
 from . import recipe as P
 from . import render as R
 from . import text as T
@@ -28,14 +29,14 @@ from .config import read_version
 from .cuts import cut_out
 from .gallery import encode
 from .maker import Empty
-from .media import NoPicture
+from .media import NoPicture, decode
 from .neighbors import bits_of
 from .sources import Blocked
 from .stash import StashError
 
 log = logging.getLogger("cwg")
-GET = ("state", "preview", "design", "cut", "mask", "photo", "sample", "file", "zip")       # everything else changes something or has a long question: POST
-IMAGES = ("preview", "design", "cut", "mask", "photo", "file", "zip", "draw", "click")      # show pixels of somebody: not while Beta Safe censors this browser
+GET = ("state", "preview", "design", "cut", "mask", "photo", "sample", "file", "zip", "plane", "page", "film", "today")       # everything else changes something or has a long question: POST
+IMAGES = ("preview", "design", "cut", "mask", "photo", "file", "zip", "draw", "click", "plane", "page", "film", "today")      # show pixels of somebody: not while Beta Safe censors this browser
 
 
 def public(req):
@@ -61,6 +62,7 @@ class Server:
     def app(self):
         app = web.Application(client_max_size=24 << 20, middlewares=[self.guard])
         app.router.add_route("*", "/api/{name}", self.api)
+        app.router.add_route("*", "/day/{token}/{screen}", self.day)
         app.on_startup.append(self._up)
         app.on_cleanup.append(self._down)
         return app
@@ -86,6 +88,8 @@ class Server:
     @web.middleware
     async def guard(self, req, handler):
         """The page comes from Stash's port, so the browser sends an Origin: accept it only from the same host."""
+        if req.path.startswith("/day/"):                                  # has its own way to find out who may see it
+            return await handler(req)
         origin, cors = req.headers.get("Origin"), {}
         if origin:
             if urlsplit(origin).hostname != urlsplit("//" + (req.host or "")).hostname:
@@ -122,6 +126,22 @@ class Server:
             res.headers.update(cors)
             res.headers.setdefault("Cache-Control", "no-store")
         return res
+
+    async def day(self, req):
+        """The wallpaper of the day, for programs that cannot log in: with the secret address, from the own network, and nothing but this picture.
+        Whatever is wrong, the answer is the same, so that nobody can learn anything from it."""
+        nothing = web.Response(status=404, headers={"Cache-Control": "no-store"})
+        try:
+            if not self.svc.daily.right(req.match_info["token"]) or req.method not in ("GET", "HEAD") or public(req) or req.headers.get("Origin") or req.cookies.get("beta_safe") == "1":
+                return nothing
+            key = req.match_info["screen"].rsplit(".", 1)[0]
+            data, at = await self.svc.daily.picture(key)
+        except web.HTTPException:
+            return nothing
+        except Exception as exc:  # noqa: BLE001
+            log.info("no wallpaper of the day for this address: %s", exc)
+            return nothing
+        return web.Response(body=data, content_type="image/jpeg", headers={"Cache-Control": "no-store", "ETag": '"%d"' % round(at), "Content-Disposition": "inline; filename=cwg-%s.jpg" % key, "X-Content-Type-Options": "nosniff"})
 
     async def api(self, req):
         name = req.match_info["name"]
@@ -169,7 +189,7 @@ class Server:
 
     async def do_sample(self, q, req):
         """What a font, a pattern or a look is like: a small picture, made without anything from the library."""
-        if q.get("pattern") or q.get("look"):
+        if q.get("pattern") or q.get("look") or q.get("manner"):
             return await asyncio.to_thread(self._swatch, q)
         f, text, h = self.svc.fonts.get(q.get("font")), str(q.get("text") or "")[:60], side(q.get("h"), 40, 160)
 
@@ -185,6 +205,11 @@ class Server:
     def _swatch(self, q):
         """A pattern, or a look on a painted landscape, in the colors of a scheme."""
         pal = C.palette(q.get("scheme") if q.get("scheme") in C.SCHEMES else "sunset", random.Random(3))
+        if q.get("manner"):                               # a copied style
+            m = self.svc.manners.get(q["manner"])
+            if m is None:
+                raise ValueError("this style no longer exists")
+            pal, q = dict(m["palette"], tone=m["tone"]), {"look": R.COPY}
         if q.get("pattern"):
             r = {"w": 1920, "h": 1080, "palette": pal, "layers": [], "bg": {"kind": q["pattern"], "seed": 11, "k": 0.7, "text": "CWG", "font": "anton"}}
             return encode(R.render(P.check(r), 192, 108, {}, {}, self.svc.fonts), "webp", 80)
@@ -194,7 +219,7 @@ class Server:
             if color[0] == 96:
                 sky = np.where((np.hypot(x - 1.2, y - 0.42) < 0.16)[..., None], (255, 240, 200), sky)
             sky = np.where((y > edge)[..., None], color, sky)
-        return encode(R.tone(Image.fromarray(sky.astype(np.uint8)), q["look"] if q["look"] in R.LOOKS else "none", pal), "webp", 84)
+        return encode(R.tone(Image.fromarray(sky.astype(np.uint8)), q["look"] if q["look"] in P.LOOKS else "none", pal), "webp", 84)
 
     # ------------------------------------------------------------------ choosing
     async def do_people(self, q, req):
@@ -260,6 +285,152 @@ class Server:
     def _checked(self, r):
         return P.check(r, self.svc.maker.people)
 
+    def _design(self, q):
+        """What the page means: d = a suggestion, i = a saved design, recipe = what is in the editor. Returns (recipe, title, number or 0)."""
+        if q.get("recipe"):
+            return self._checked(q["recipe"]), str(q.get("title") or ""), 0
+        if q.get("d"):
+            r = self.svc.drafts.get(str(q["d"]))
+            if r is None:
+                raise web.HTTPNotFound(reason="this suggestion is gone")
+            return r, "", 0
+        d = self.svc.gallery.get(int(q["i"]))
+        return d["recipe"], d["title"], d["id"]
+
+    # ------------------------------------------------------------------ work in the background
+    async def do_job(self, q, req):
+        return self.svc.jobs.get(q["i"]).row()
+
+    async def do_job_stop(self, q, req):
+        self.svc.jobs.stop(q["i"])
+        return {"ok": True}
+
+    async def do_mosaic(self, q, req):
+        """A mosaic may need many small pictures first, so it is a job. Its result is like the answer of make."""
+        if self.svc.sources.rules is None:
+            raise ValueError("still loading, please wait a moment")
+
+        async def work(job):
+            r = await self.svc.maker.mosaic(q["q"], self.svc.tiles, job)
+            return {"d": self.svc.keep(r), "recipe": r, "sharp": []}
+        return self.svc.jobs.start("mosaic", work).row()
+
+    # ------------------------------------------------------------------ taste
+    async def do_vote(self, q, req):
+        """{d, i or recipe, up: like, dislike or nothing}"""
+        r, _, _ = self._design(q)
+        self.svc.vote(r, q.get("up") if q.get("up") in ("like", "dislike") else None)
+        return {"ok": True}
+
+    async def do_taste(self, q, req):
+        """What was learned. {off: [kind, key]}: this point does not count any more, or counts again; {forget: true}: everything that was clicked."""
+        t = self.svc.taste
+        if q.get("off"):
+            t.forget(str(q["off"][0]), q["off"][1])
+        elif q.get("forget"):
+            t.forget()
+        self.svc.learn()
+        for _ in range(40):                               # mostly it takes less than a second
+            if not self.svc.learning or self.svc.learning.done():
+                break
+            await asyncio.sleep(0.1)
+        return await asyncio.to_thread(t.table)
+
+    # ------------------------------------------------------------------ copied styles
+    async def do_study(self, q, req):
+        """What makes the style of a picture: {pic} or {data: a file as base64}. The file is not kept."""
+        if q.get("pic"):
+            await self.svc.sources.check([int(q["pic"])])
+            im = (await self.svc.media.open(int(q["pic"]), 1600))[0]
+        else:
+            im = (await asyncio.to_thread(decode, io.BytesIO(base64.b64decode(str(q["data"]).split(",", 1)[-1])), 1600))[0]
+        return {"style": await asyncio.to_thread(mimic.study, im)}
+
+    async def do_manner(self, q, req):
+        """Keeps or changes a style {i, name, style}, or deletes it {i, gone: true}."""
+        m = self.svc.manners
+        i = m.remove(q["i"]) if q.get("gone") else m.save(q.get("name"), q["style"], q.get("i"))
+        return {"i": i, "manners": m.table()}
+
+    # ------------------------------------------------------------------ sets, stories, things that move
+    async def do_groups(self, q, req):
+        return {"groups": await asyncio.to_thread(self.svc.gallery.groups, int(q["i"]) if q.get("i") else None)}
+
+    async def do_group(self, q, req):
+        """Stores a set or a story {ids, title, kind, play, i}, or takes it apart {i, gone: true}."""
+        g = self.svc.gallery
+        if q.get("gone"):
+            g.ungroup(q["i"])
+            return {"ok": True}
+        return {"i": g.group(q["ids"], q.get("title") or "", q.get("kind"), q.get("play"), q.get("i"))}
+
+    async def do_motion(self, q, req):
+        """The planes of a design for the preview that moves."""
+        r, _, _ = self._design(q)
+        return await self.svc.films.show(r, side(q.get("w"), 1500, 2200))
+
+    async def do_plane(self, q, req):
+        return await self.svc.films.plane(int(q["key"]), int(q["n"]))
+
+    async def do_page(self, q, req):
+        """A design as one HTML file that moves, for programs that show live wallpapers."""
+        r, title, i = self._design(q)
+        data = await self.svc.films.page(r, q, title)
+        return web.Response(body=data, content_type="text/html", charset="utf-8", headers={"Content-Disposition": "attachment; filename=cwg-%d.html" % i, "Content-Security-Policy": "sandbox", "Cache-Control": "no-store"})
+
+    async def do_film_make(self, q, req):
+        """Starts a film: of one design {d or i, way, k, seconds, short}, or of a story {ids, title, play, short}."""
+        if q.get("ids"):
+            await self.svc.sources.check({p for i in q["ids"][:200] for p in R.pictures(self.svc.gallery.get(int(i))["recipe"])})
+            d = [self.svc.gallery.get(int(i))["recipe"] for i in q["ids"][:200]]
+            return self.svc.films.tell(d, dict(q.get("play") or {}, short=q.get("short")), q.get("title") or "").row()
+        r, title, _ = self._design(q)
+        return self.svc.films.begin(r, q, title).row()
+
+    async def do_films(self, q, req):
+        return {"films": await asyncio.to_thread(self.svc.films.table)}
+
+    async def do_film(self, q, req):
+        path, name = await self.svc.films.get(int(q["i"]))
+        if q.get("poster"):                               # its first picture, small
+            if not os.path.exists(path + ".jpg"):
+                raise web.HTTPNotFound()
+            return web.FileResponse(path + ".jpg", headers={"Content-Type": "image/jpeg", "Cache-Control": "private, max-age=3600"})
+        return web.FileResponse(path, headers={"Content-Type": "video/mp4", "Content-Disposition": "%s; filename=%s" % ("inline" if q.get("show") else "attachment", name), "Cache-Control": "no-store"})
+
+    async def do_film_delete(self, q, req):
+        self.svc.films.remove(q["ids"])
+        return {"ok": True}
+
+    # ------------------------------------------------------------------ wallpaper of the day
+    async def do_today(self, q, req):
+        """What a screen shows now, small."""
+        r, at = await self.svc.daily.today(str(q["screen"]))
+        return await self.svc.small("t%s.%s" % (q["screen"], at), r, side(q.get("w")))
+
+    async def do_day(self, q, req):
+        """{screen, again: another one} -> its recipe"""
+        r, at = await self.svc.daily.today(str(q["screen"]), bool(q.get("again")))
+        return {"recipe": r, "at": at}
+
+    # ------------------------------------------------------------------ texts from a language model
+    async def do_models(self, q, req):
+        """Which models there are at an address that is not saved yet."""
+        return {"models": await self.svc.writer.models({"kind": "openai" if q.get("kind") == "openai" else "ollama", "url": q["url"], "via": q.get("via")})}
+
+    async def do_write(self, q, req):
+        return self.svc.writer.begin(q).row()
+
+    async def do_ideas(self, q, req):
+        return {"ideas": self.svc.writer.ideas(), "jobs": self.svc.jobs.table(("writer",))[-1:]}
+
+    async def do_idea(self, q, req):
+        """{take: [{id, text, cat}]} or {drop: [id]}"""
+        out = self.svc.writer.take(q["take"]) if q.get("take") else {}
+        if q.get("drop"):
+            self.svc.writer.drop(q["drop"])
+        return dict(out, cats=self.svc.captions.cats())
+
     async def do_draw(self, q, req):
         """A recipe from the editor as a picture. What the check has changed comes back in the header."""
         r, w = self._checked(q["recipe"]), side(q.get("w"), 900)
@@ -302,13 +473,24 @@ class Server:
         await self.svc.sources.check(R.pictures(r))
         for pic, who in R.bodies(r):
             self.svc.cuts.mask(pic, who)
-        return {"i": self.svc.gallery.save(r, q.get("title") or "", int(q["i"]) if q.get("i") else None)}
+        i = self.svc.gallery.save(r, q.get("title") or "", int(q["i"]) if q.get("i") else None)
+        if not q.get("i") and not q.get("quiet"):         # quiet: another one of a set that is saved as a whole
+            self.svc.vote(r, "heart")
+        return {"i": i}
 
     async def do_change(self, q, req):
         self.svc.gallery.change(int(q["i"]), q.get("title"), q.get("fav"))
+        if q.get("fav") is not None:
+            self.svc.vote(self.svc.gallery.get(int(q["i"]))["recipe"], "fav" if q["fav"] else "heart")
         return {"ok": True}
 
     async def do_delete(self, q, req):
+        """{ids, undo}: undo = the heart was a mistake, otherwise somebody is only tidying up"""
+        for i in q["ids"] if q.get("undo") else ():
+            try:
+                self.svc.vote(self.svc.gallery.get(int(i))["recipe"], None)
+            except ValueError:                            # deleted in another window
+                pass
         self.svc.gallery.remove(q["ids"])
         return {"ok": True}
 
@@ -326,13 +508,9 @@ class Server:
 
     async def do_file(self, q, req):
         """A finished picture as a download: i = saved design or d = suggestion."""
-        if q.get("d"):
-            r, title, i = self.svc.drafts.get(q["d"]), "", 0
-            if r is None:
-                raise web.HTTPNotFound(reason="this suggestion is gone")
-        else:
-            d = self.svc.gallery.get(int(q["i"]))
-            r, title, i = d["recipe"], d["title"], d["id"]
+        r, title, i = self._design(q)
+        if not q.get("show"):
+            self.svc.vote(r, "download")
         size = (int(q["w"]), int(q["h"])) if q.get("w") and q.get("h") else None
         if size and abs(size[0] / size[1] / (r["w"] / r["h"]) - 1) > 0.02:
             raise ValueError("another shape needs another design")
@@ -410,11 +588,11 @@ class Server:
     async def do_cut_save(self, q, req):
         """A mask that was painted or clicked. who: the cutout to replace, none for a new one."""
         data = base64.b64decode(str(q["mask"]).split(",", 1)[-1])
-        who = await self.svc.cuts.save(int(q["pic"]), int(q["who"]) if q.get("who") is not None else None, data, int(q.get("perf") or 0))
+        who = await self.svc.cuts.save(int(q["pic"]), int(q["who"]) if q.get("who") is not None else None, data, int(q.get("perf") or 0), q.get("part"))
         return {"who": who, "cuts": self.svc.cuts.list([int(q["pic"])]).get(int(q["pic"]), [])}
 
     async def do_cut_change(self, q, req):
-        """{pic, who, do: back, hide or who, perf}"""
+        """{pic, who, do: back, hide, part or who, perf, part}"""
         pic, who, what = int(q["pic"]), int(q["who"]), q["do"]
         await self.svc.sources.check([pic])
         if what == "back":
@@ -423,9 +601,20 @@ class Server:
             self.svc.cuts.hide(pic, who)
         elif what == "who":
             self.svc.store.x("UPDATE cuts SET perf=?, rev=rev+1 WHERE pic=? AND who=?", (int(q.get("perf") or 0), pic, who))
+        elif what == "part":
+            self.svc.cuts.name(pic, who, q.get("part") or "")
         else:
             raise ValueError("unknown: %s" % what)
         return {"cuts": self.svc.cuts.list([pic]).get(pic, [])}
+
+    async def do_collect(self, q, req):
+        """The next pictures from which a part can be cut out by hand: {part, q: like a row of "from", skip: [pictures]}"""
+        part = self.svc.cuts.named(q["part"])
+        if not part:
+            raise ValueError("choose a part first")
+        got = await asyncio.to_thread(self.svc.cuts.collect, part, q.get("q") or {}, q.get("skip") or ())
+        ok = await self.svc.sources.allowed([g["pic"] for g in got])
+        return {"pics": [g for g in got if g["pic"] in ok], "n": self.svc.sources.exact().get(part, 0)}
 
     async def do_ahead(self, q, req):
         """Makes cutouts ahead of time, now: {go, perfs}"""

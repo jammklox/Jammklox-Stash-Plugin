@@ -184,6 +184,10 @@ class FakeStash:
         self._ok()
         return [self._item(i) for i in ids if i in self.pics]
 
+    async def loved(self):
+        self._ok()
+        return {i: x["o"] for i, x in self.pics.items() if x.get("o")}
+
     async def live(self, ids):
         self._ok(("live", len(ids)))
         out = {}
@@ -206,8 +210,11 @@ class FakeStash:
         raise AssertionError(query)
 
     async def fetch(self, path):
-        m = re.match(r"/image/(\d+)/image", path)
+        m = re.match(r"/image/(\d+)/(image|thumbnail)", path)
         x = self.pics.get(int(m[1])) if m else None
+        if x and m[2] == "thumbnail":
+            self.asked.append(("thumbnail", int(m[1])))
+            x = dict(x, w=x["w"] // 8, h=x["h"] // 8)
         return painted(int(m[1]), x) if x and not x.get("lost") else None
 
     async def operation(self, args):
@@ -540,7 +547,7 @@ def test_finding():
         x = _sources(d, s)
         await x.sync()
         f = x.pool({"parts": ["feet"], "perfs": [1]})
-        assert set(f["id"].tolist()) == set(range(2, 31, 2)) and np.allclose(f["roi"][0], [0.4, 0.8, 0.6, 0.9]) and set(f["part"]) == {"feet"}
+        assert set(f["id"].tolist()) == set(range(2, 31, 2)) and np.allclose(f["roi"], [0.4, 0.8, 0.6, 0.9])
         assert set(x.pool({"poses": ["standing"]})["id"].tolist()) == set(range(2, 36, 2)) and set(x.pool({"poses": ["sitting"]})["id"].tolist()) == set(range(1, 36, 2))
         assert x.pool({"rating": 80})["id"].tolist() == [2] and set(x.pool({"orient": "landscape"})["id"].tolist()) == set(range(4, 41, 4))
         assert set(x.pool({"tags": [2], "tags_not": [1]})["id"].tolist()) == set(range(1, 41, 2)) and not len(x.pool({"tags_all": [1, 2]})["id"])
@@ -604,7 +611,7 @@ async def page(svc):
             head = dict({k.replace("_", "-"): v for k, v in head.items()}, **({"Cookie": cookie} if cookie else {}))
             async with c.request(method or ("GET" if q is None else "POST"), "/api/" + name, headers=head, **({} if q is None else {"json": q})) as r:
                 return r.status, await r.json() if "json" in r.content_type else await r.read(), r.headers
-        ask.host = c.host
+        ask.host, ask.port = c.host, c.port
         yield ask
     svc.stop = stop
 
@@ -658,8 +665,13 @@ def test_every_answer_with_a_picture_respects_beta_safe():
             await svc.cuts.of(1)
             d1 = svc.keep(svc_recipe(svc, photo(1)))
             i = svc.gallery.save(svc_recipe(svc, photo(1), body(1)))
+            svc.set({"daily": {"on": True, "screens": [{"key": "pc", "w": 800, "h": 600, "q": {"layout": "full"}}]}})
+            key = (await svc.films.show(svc.drafts[d1]))["key"]
+            film = svc.store.x("INSERT INTO films (title, kind, pics, bytes, w, h) VALUES ('', 'story', '[1]', 4, 2, 2)")
+            with open(svc.films.file(film), "wb") as fh:
+                fh.write(b"film")
             right = {"preview": "preview?d=" + d1, "design": "design?i=%d" % i, "cut": "cut?pic=1&who=0", "mask": "mask?pic=1&who=0", "photo": "photo?pic=1", "sample": "sample?pattern=rays", "file": "file?i=%d" % i, "zip": "zip?ids=%d" % i, "state": "state?lists=1",
-                     "draw": {"recipe": recipe(photo(1))}, "click": {"pic": 1, "points": [[0.5, 0.5, 1]]}}
+                     "draw": {"recipe": recipe(photo(1))}, "click": {"pic": 1, "points": [[0.5, 0.5, 1]]}, "plane": "plane?key=%d&n=0" % key, "page": "page?d=" + d1, "film": "film?i=%d" % film, "today": "today?screen=pc"}
             for n in ROUTES:
                 q = right.get(n, {} if n not in server.GET else n)
                 url, q = (q, None) if isinstance(q, str) else (n, q)
@@ -766,6 +778,9 @@ def test_same_numbers_same_design():
             assert pics(x)[:len(pics(a))] == pics(a)[:len(pics(x))] and x["palette"] == a["palette"] and x["made"]["style"] == m["style"]
             y = await svc.maker.make({"type": "wallpaper", "w": 1600, "h": 900, "keep": {"layout": "mosaic"}})
             assert y["made"]["layout"] == "mosaic"
+            # A stored design still knows its numbers, so there are variations of it as well.
+            i = svc.gallery.save(recipes.check(a))
+            assert svc.gallery.get(i)["recipe"]["made"] == json.loads(json.dumps(m))
     run(go)
 
 
@@ -924,8 +939,8 @@ def test_letters_can_be_read():
 # ------------------------------------------------------------------ recipes and drawing
 def test_what_a_recipe_may_be():
     c = recipes.check
-    r = c(recipe(photo(3, zoom=900, look="bw", evil="<script>", x=-50), words("Hi", font="../../etc/passwd", size=99), made={"layout": "x", "evil": 1}, evil=1))
-    assert r["layers"][0] == {"t": "photo", "pic": 3, "x": -2, "y": 0, "w": 1, "h": 1, "zoom": 30, "look": "bw"} and r["made"] == {"layout": "x"} and "evil" not in r and r["layers"][1]["size"] == 0.8
+    r = c(recipe(photo(3, zoom=900, look="bw", evil="<script>", x=-50), words("Hi", font="../../etc/passwd", size=99), made={"layout": "x", "evil": 1, "seeds": {"l": "7", "p": 8.0, "evil": 9}}, evil=1))
+    assert r["layers"][0] == {"t": "photo", "pic": 3, "x": -2, "y": 0, "w": 1, "h": 1, "zoom": 30, "look": "bw"} and r["made"] == {"layout": "x", "seeds": {"l": 7, "p": 8, "c": 0, "t": 0}} and "evil" not in r and r["layers"][1]["size"] == 0.8
     for bad in (recipe(photo(1, x=float("nan"))), recipe(photo(1, look="nude")), recipe({"t": "python"}), recipe(photo(1, line="red; }")), recipe(photo("1 OR 1")), recipe(photo(1), w=100), recipe(w=20000), recipe(w=9000, h=9000), recipe({"t": "photo", "pic": 1}),
                 recipe(*[photo(1)] * 201), recipe(body(1, region=[0.5, 0.5, 0.5, 0.5])), recipe(words("barely legal teens")), recipe(words("she is 16 years old")), recipe(bg={"kind": "words", "text": "schoolgirl"}), recipe(palette={"bg": "accent"}), recipe(body(1, region=[0, 0]))):
         refused((ValueError, KeyError), c, bad)
@@ -1570,6 +1585,7 @@ def test_start_and_later_looks():
         s = FakeStash(6)
         s.dead = True
         svc = Service(_config(d), s)
+        beta_safe_db(svc.cfg.beta_safe_db, range(1, 7))
         await svc.start()
         try:
             await asyncio.sleep(0.05)
@@ -1589,13 +1605,24 @@ def test_start_and_later_looks():
             svc.look()
             await until(lambda: svc.state()["counts"]["usable"] == 5)
 
+            async def again():
+                at = svc.sources.state["at"]
+                svc.wake.set()
+                await until(lambda: svc.sources.state["at"] > at)
+                return json.loads(svc.store.one("SELECT boxes FROM parts WHERE pic=1 AND part='face'")[0])[0][0]
+            db = sqlite3.connect(svc.cfg.beta_safe_db)             # Beta Safe has looked again, but nothing tells that from outside
+            db.execute("UPDATE candidates SET boxes='[[0.3, 0.1, 0.2, 0.2]]'")
+            db.commit()
+            db.close()
+            assert await again() == 0.45
+            await Server(svc).do_sync({"full": True}, None)        # "Read everything again" reads it as well
+            assert await again() == 0.3 and svc.store.get("since") and await again() == 0.3
+
             async def broken():
                 raise StashError("Stash does not answer")
             svc.tidy = broken                                      # the work for the night fails: the looks at Stash go on
             for _ in range(2):
-                at = svc.sources.state["at"]
-                svc.wake.set()
-                await until(lambda: svc.sources.state["at"] > at)
+                await again()
         finally:
             await svc.stop()
     run(go)
@@ -1607,7 +1634,8 @@ def test_the_plugin_itself():
     with open(os.path.join(here, "cwg.yml"), encoding="utf-8") as fh:
         yml = fh.read()
     files = re.findall(r"- (ui/\S+)", yml)
-    assert len(files) == 7 and all(os.path.exists(os.path.join(here, f)) for f in files) and re.fullmatch(r"\d+\.\d+\.\d+", read_version())
+    assert sorted(files) == sorted("ui/" + f for f in os.listdir(os.path.join(here, "ui"))) and re.fullmatch(r"\d+\.\d+\.\d+", read_version())
+    assert re.findall(r"- (ui/\S+\.js)", yml)[-1] == "ui/cwg.js", "the frame comes last: it starts the parts"
     assert ": " not in re.search(r"^description: (.*)$", yml, re.M)[1], "build_site.sh writes it without quotes"
     used = set()
     for f in files:

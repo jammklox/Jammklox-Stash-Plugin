@@ -24,6 +24,7 @@ Notes from building the plugins in this repo against **Stash v0.32**. Where a no
   - It also works for a service with the API key: the plugin gets a session cookie of that user (verified v0.32). A call takes about 0.4 s. An `{"error": …}` of the plugin arrives as a normal GraphQL error.
   - That is the way to **write a file next to a video** from a service that may only write into its own folder: Stash has the rights, and the path comes from Stash. Pass the scene's id, never a path.
   - `server_connection.Host` is the address Stash listens on. If it is not `0.0.0.0`, `127.0.0.1` may not answer.
+  - It may take long: an answer after 84 s still arrived, in a service and in the page (verified, CWG). So a service can also reach something through Stash that listens only inside Stash's container, such as a language model on `127.0.0.1`. Let the plugin check the address and allow only the few paths it needs.
 - **Each task or operation starts a new process.** Never load heavy things like ML models per call, since that costs seconds. Heavy or long-running work goes into a separate service. Beta Safe's helper is the example.
 - **Stopping a raw-interface task in Stash kills its process without a signal** (no SIGTERM handler runs, verified in v0.32). Work a task delegated to a service must therefore be cancelled by the service: the task pings every 2 s, and the service stops the work when the pings stop for ~15 s (Beta Safe batches).
 - **Stash merges identical files into one item with several files** (same checksum). Code that goes by file path, e.g. folder-based imports, has to look at every entry of `visual_files` / `files`, not only the first.
@@ -100,6 +101,7 @@ Notes from building the plugins in this repo against **Stash v0.32**. Where a no
   - Do not answer with HTTP 401 on your own: Stash's page then goes to `/login`, which sends a logged-in user straight back, for ever.
 - **Own entry in the "…" menu of the scene list** (verified): the menu itself cannot be patched. `patch.after("SceneList")` knows `selectedIds`, and a React portal puts the entry into `.scene-list-operations-dropdown`. That menu hangs on `document.body` and is replaced by a new one when the first item is selected, so watch the body with a `MutationObserver`. `document.body.click()` closes it.
 - **Own tab on the page of a scene** (verified): `patch.before("ScenePage.Tabs")` adds a `Nav.Link`, `patch.before("ScenePage.TabContent")` a `Tab.Pane` with the same `eventKey` (both from `PluginApi.libraries.Bootstrap`). The second one also gets `scene` and `setTimestamp`, which moves the player.
+- **Own button for a picture** (verified, CWG): the page of a picture cannot be patched, but `patch.after("ImageDetailPanel", …)` is drawn on it and knows `props.image`. From there a React portal puts the button into `.image-toolbar .image-toolbar-group`. On the cards `patch.after("ImageCard.Overlays", …)` does it. In `patch.after`, what was drawn so far is the **last** argument: `arguments[arguments.length - 1]`.
 - **`patch.instead(name, fn)`:**
   - `fn` receives the original render arguments, with `next` as the **last** argument. Use `args.pop()`.
   - Render the original as its **own component**, e.g. `e(Player, {next, args})` where `Player = p => p.next.apply(null, p.args)`.
@@ -127,6 +129,10 @@ Notes from building the plugins in this repo against **Stash v0.32**. Where a no
 - **Swiping with pointer events:** call `setPointerCapture` only after the finger has moved a few pixels. A captured pointer sends its `click` to the capturing element, and buttons inside it stop working. Also set `touch-action: none`, and treat `pointercancel` as "nothing happened".
 - **All icons of Font Awesome** (the free solid ones) are in `PluginApi.libraries.FontAwesomeSolid`, so a plugin needs no pictures of its own.
 - **Pictures from a POST:** `URL.createObjectURL` does not work, because Stash's policy allows `data:` and every address, but no `blob:`. Draw the answer into a canvas with `createImageBitmap(await response.blob())` (verified, CWG).
+- **With films it is the other way round:** `media-src blob: 'self'` refuses a film from your service on another port. Fetch it and give the `<video>` a `URL.createObjectURL(blob)` (verified, CWG).
+- **A dialog of your own has to take the focus.** Otherwise it stays on the button that opened it, and the space bar presses that button again behind the dialog. Give the focus back when it closes.
+- **A double click runs an async handler twice**, and a key that is held down sends the same event again and again (`event.repeat`). In CWG both could store things twice. Let the second call wait for the first, and lock the tools meanwhile. To test it, replace `window.fetch` in the page and hold the answers back for a second.
+- **Keep nothing on objects that a refresh replaces.** A page that asks for its state every few seconds gets new objects each time. A frame or a picture that hangs on the old ones is never drawn again. Use a map with the key instead.
 - **There is no patchable `Lightbox` component.** Covering every image surface by patching is whack-a-mole. Beta Safe solves this with a proxy instead.
 - **Stash builds absolute media URLs from the request's `Host` header**, e.g. `paths.thumbnail = http://<host>/image/1/thumbnail?t=…`. A proxy must forward `Host` unchanged, and then all media URLs come back through the proxy (verified).
 - **A fresh Stash install shows a "Release Notes" modal** on the first page load. UI tests have to close it, or set `configureUISetting(key: "lastNoteSeen", value: 99999999)` before.
@@ -177,6 +183,7 @@ Notes from building the plugins in this repo against **Stash v0.32**. Where a no
   - Stash's GraphQL websocket (subscriptions) must be forwarded with the `Sec-WebSocket-Protocol` header (`graphql-transport-ws`).
   - Video uses Range requests (206). A plain streaming proxy handles both fine.
 - **Cookies are per host, not per port.** A cookie set on `:9998` is also sent to `:9999`. That is useful for a global on/off cookie.
+- **For programs that cannot log in** (a wallpaper app, a widget) an address with a long random word is enough, if it gives out only one finished thing, works only in the own network, is off by default and can be renewed. Say in the page that everybody who knows it gets in, also past Beta Safe (CWG).
 
 ## External downloads
 
@@ -198,7 +205,9 @@ Notes from building the plugins in this repo against **Stash v0.32**. Where a no
   - Compare every new model with the processor before you trust the card. In 0.6.0 of the package a variable of the attention shader is not reset between two blocks of keys, so a little of one block gets into the next. Seen with Mesa's Vulkan for processors; for a 12-layer ViT it was harmless (correlation with the processor 0.99999).
   - Mesa's Vulkan for processors (`mesa-vulkan-drivers`, lavapipe) shows without a graphics card whether every operation exists, whether the result is right and how much memory it takes (the card's memory is the process's there). It says nothing about speed.
 - **A copy of Stash's data in your service has a race.** The service asks Stash for changes, the user saves something, and then the older answer arrives and overwrites the newer state. Remember when you wrote each item, and ignore answers that were asked for before that.
-- **A long calculation in numpy blocks other threads** when it consists of many small steps. Give it an executor with one thread of its own, and hand over the finished result under a lock.
+- **A long calculation in numpy blocks other threads** when it consists of many small steps. Give it an executor with one thread of its own, and hand over the finished result under a lock. If it takes minutes, like writing a film, use a process of its own with `nice`: in a thread it made everything else 3 to 10 times slower, in a process nothing was noticeable (CWG).
+- **Millions of rows from SQLite into numpy:** `SELECT a, count(*), group_concat(b) … GROUP BY a` and `numpy.fromstring(text, sep=",")` took less than half the time of `fetchmany`, and the other threads go on meanwhile.
+- **MP4 files without FFmpeg on the machine:** the Python package `av` brings its own, so an update of the plugin needs no root.
 - **Keep data outside the plugin folder**, because plugin updates replace that folder. Use `/var/lib/<name>` or `<config dir>/plugin_data/<id>`.
 - **Reading the SQLite database of another service:** `file:<path>?mode=ro` is enough while that service runs. If nobody has the file open (no `-wal` next to it) and you may not write into the folder, SQLite cannot open a WAL database, unless you add `immutable=1`. Close it again at once, and treat every error as "not known".
 - **A list of exceptions that is read again has a gap.** "Clear the error, read the list, set the error" allows everything for a moment, at every sync. Keep the old state until the new one is complete, and only a worse one counts at once (found in CWG by a test that asked during the sync).
@@ -248,6 +257,9 @@ Notes from building the plugins in this repo against **Stash v0.32**. Where a no
 - **Test what must never be shown.** Tag some items with the "leave out" tag, then ask every list and every picture address of the plugin for them, also directly by number. Caches are the usual gap.
 - **Rehearse an update with a copy of the real data.** Start the new version on another port, bound to 127.0.0.1, on a copy of the database, and only call functions that read. It showed two things a small test library had not: right after the start, the inbox counted all 260,000 old items as new, and a request that came in while the scanner was being put away got lost, because that takes much longer with a large library. Delete the copy afterwards.
 - **Random input finds what nobody thinks of.** Some thousand random choices against the real service, with a seed so that a failure can be repeated, found a crash with a text of asterisks, letters below one pixel and rounding errors in CWG, after all hand-made tests had passed.
+- **Test the way there and back.** A check that lets only known fields through drops a new one without a word. In CWG every saved design lost the numbers it was made from, and "Variations" refused all of them. Compare what was saved with what comes back.
+- **Test with as much as the user has.** With 448 pictures every mosaic after the first was quick. With 200,000 each would have read thousands of pictures again.
+- **Measure a model with many random inputs** instead of looking at three pictures. The score MobileSAM gives its own answers was misleading in every third case, and three good examples had hidden that.
 - **Clean up afterwards:** units, `/var/lib/<name>`, the test folder.
   - `pkill -f "<pattern>"` inside `wsl.exe -- bash -c '…'` also matches that bash (its command line contains the pattern) and kills it, so later commands in the same string never run. Stop the process in its own call, or use `pkill -f "^./stash"`.
 

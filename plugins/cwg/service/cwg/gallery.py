@@ -12,6 +12,7 @@ import unicodedata
 from . import recipe as P
 from . import render as R
 from .cuts import OWN
+from .motion import reading
 from .rules import text_reason
 from .stash import StashError
 from .store import low
@@ -19,6 +20,7 @@ from .text import plain
 
 log = logging.getLogger("cwg")
 TYPES = {"jpeg": ("JPEG", "jpg", "image/jpeg"), "png": ("PNG", "png", "image/png"), "webp": ("WEBP", "webp", "image/webp")}
+ALLOWED = "d.id NOT IN (SELECT x.design FROM design_pics x LEFT JOIN pics p ON p.id=x.pic WHERE p.id IS NULL OR p.out IS NOT NULL)"        # for designs d
 CHUNK = 700_000                  # bytes of a file in one call of the plugin: Stash passes them on as one line
 
 
@@ -43,13 +45,13 @@ def named(title):
 
 
 def words(r):
-    """What is written in a design, without the marks."""
-    return "\n".join(dict.fromkeys(plain(L["text"]) for L in r["layers"] if L["t"] == "text"))
+    """What is written in a design, without the marks and without the line with the names."""
+    return "\n".join(dict.fromkeys(plain(L["text"]) for L in r["layers"] if L["t"] == "text" and not L.get("credit")))
 
 
 class Gallery:
-    def __init__(self, cfg, store, stash, sources, media, cuts, fonts, settings):
-        self.cfg, self.store, self.stash, self.sources, self.media, self.cuts, self.fonts, self.settings = cfg, store, stash, sources, media, cuts, fonts, settings
+    def __init__(self, cfg, store, stash, sources, media, cuts, fonts, settings, tiles):
+        self.cfg, self.store, self.stash, self.sources, self.media, self.cuts, self.fonts, self.settings, self.tiles = cfg, store, stash, sources, media, cuts, fonts, settings, tiles
         self.gate, self.adding = asyncio.Semaphore(3), asyncio.Lock()
         self.jobs = {}                                   # design -> task that adds it to Stash
         for (i,) in store.q("SELECT id FROM designs WHERE stash LIKE '%\"running\"%'"):
@@ -58,6 +60,12 @@ class Gallery:
     # ------------------------------------------------------------------ drawing
     async def draw(self, r, W, H):
         """A checked recipe as a picture of this size. Raises Blocked if one of its sources may not be used any more."""
+        pics, masks = await self.material(r, W, H)
+        async with self.gate:
+            return await asyncio.to_thread(R.render, r, W, H, pics, masks, self.fonts)
+
+    async def material(self, r, W, H):
+        """What the painter needs for a picture of this size: (pictures, masks)"""
         ids = R.pictures(r)
         await self.sources.check(ids)
         size, pics = {}, {}
@@ -75,8 +83,9 @@ class Gallery:
             if c is None:
                 raise ValueError("a cutout in this design no longer exists")
             masks[(pic, who)] = (self.cuts.mask(pic, who), c)
-        async with self.gate:
-            return await asyncio.to_thread(R.render, r, W, H, pics, masks, self.fonts)
+        if r["bg"].get("kind") == "mosaic":
+            pics["tiles"] = await self.tiles.get(r["bg"], W, H)
+        return pics, masks
 
     async def sharpness(self, r, W=None, H=None):
         """For every layer with a picture: how many percent of the needed pixels its source has."""
@@ -130,10 +139,14 @@ class Gallery:
         if q.get("perf"):
             w.append("d.id IN (SELECT x.design FROM design_pics x JOIN pic_perfs y ON y.pic=x.pic WHERE y.perf=?)")
             a.append(int(q["perf"]))
-        ok = "d.id NOT IN (SELECT x.design FROM design_pics x LEFT JOIN pics p ON p.id=x.pic WHERE p.id IS NULL OR p.out IS NOT NULL)"
-        ok = ok if self.sources.rules is not None and not self.sources.trouble else "0"
+        order = "d.changed DESC, d.id DESC"
+        if q.get("series"):
+            w.append("d.id IN (SELECT design FROM series_designs WHERE series=?)")
+            a.append(int(q["series"]))
+            order = "(SELECT pos FROM series_designs WHERE design=d.id AND series=%d)" % int(q["series"])
+        ok = ALLOWED if self.sources.rules is not None and not self.sources.trouble else "0"
         w = " AND ".join(w)
-        rows = self.store.q("SELECT d.id, d.title, d.type, d.cat, d.w, d.h, d.changed, d.fav, d.stash, d.recipe FROM designs d WHERE %s AND %s ORDER BY d.changed DESC, d.id DESC LIMIT ? OFFSET ?" % (w, ok), [*a, n, skip])
+        rows = self.store.q("SELECT d.id, d.title, d.type, d.cat, d.w, d.h, d.changed, d.fav, d.stash, d.recipe FROM designs d WHERE %s AND %s ORDER BY %s LIMIT ? OFFSET ?" % (w, ok, order), [*a, n, skip])
         return {"n": self.store.one("SELECT count(*) FROM designs d WHERE %s AND %s" % (w, ok), a)[0], "hidden": self.store.one("SELECT count(*) FROM designs d WHERE NOT (%s)" % ok)[0],
                 "designs": [{"id": r[0], "title": r[1], "type": r[2], "cat": r[3], "w": r[4], "h": r[5], "fav": bool(r[7]), "stash": json.loads(r[8]) if r[8] else None, "v": "%s.%d" % (r[6], self.cuts.revs(R.bodies(json.loads(r[9]))))} for r in rows]}      # v: changes with the picture
 
@@ -150,6 +163,43 @@ class Gallery:
             with self.store as s:
                 s.x("DELETE FROM designs WHERE id=?", (int(i),))
                 s.x("DELETE FROM design_pics WHERE design=?", (int(i),))
+                s.x("DELETE FROM series_designs WHERE design=?", (int(i),))
+                s.x("DELETE FROM series WHERE id NOT IN (SELECT series FROM series_designs)")
+
+    # ------------------------------------------------------------------ sets and stories: designs in an order
+    def group(self, ids, title="", kind="set", play=None, i=None):
+        """Stores a set or a story of saved designs, in this order. i: changes this one. Returns its number."""
+        ids = [x for x in dict.fromkeys(int(x) for x in ids) if self.store.one("SELECT 1 FROM designs WHERE id=?", (x,))][:500]
+        if not ids:
+            raise ValueError("there is no design in it")
+        play = play or {}
+        play = {"speed": max(0.3, min(4.0, float(play.get("speed") or 1))), "fade": play.get("fade") if play.get("fade") in ("fade", "slide", "cut") else "fade", "move": bool(play.get("move", True)), "loop": bool(play.get("loop", True)), "shuffle": bool(play.get("shuffle"))}
+        row = named(title), "story" if kind == "story" else "set", json.dumps(play), time.time()
+        with self.store as s:
+            if i is None:
+                i = s.x("INSERT INTO series (title, kind, play, changed, made) VALUES (?, ?, ?, ?, ?)", (*row, time.time()))
+            elif s.one("SELECT 1 FROM series WHERE id=?", (int(i),)):
+                s.x("UPDATE series SET title=?, kind=?, play=?, changed=? WHERE id=?", (*row, int(i)))
+            else:
+                raise ValueError("this set no longer exists")
+            s.x("DELETE FROM series_designs WHERE series=?", (int(i),))
+            s.many("INSERT INTO series_designs VALUES (?, ?, ?)", [(int(i), k, d) for k, d in enumerate(ids)])
+        return int(i)
+
+    def groups(self, i=None):
+        """All sets and stories with those of their designs that may be shown: [{id, title, kind, play, designs: [{id, seconds, w, h, v}]}]"""
+        ok = ALLOWED if self.sources.rules is not None and not self.sources.trouble else "0"
+        out = {r[0]: {"id": r[0], "title": r[1], "kind": r[2], "play": json.loads(r[3]), "designs": []} for r in self.store.q("SELECT id, title, kind, play FROM series WHERE ? IS NULL OR id=? ORDER BY changed DESC", (i, i))}
+        for s, d, text, w, h, v in self.store.q("SELECT x.series, d.id, d.words, d.w, d.h, d.changed FROM series_designs x JOIN designs d ON d.id=x.design WHERE %s ORDER BY x.pos" % ok):
+            if s in out:
+                out[s]["designs"].append({"id": d, "seconds": reading(text or ""), "w": w, "h": h, "v": v})
+        return [g for g in out.values() if g["designs"]]
+
+    def ungroup(self, i):
+        """The designs stay, only the set is gone."""
+        with self.store as s:
+            s.x("DELETE FROM series WHERE id=?", (int(i),))
+            s.x("DELETE FROM series_designs WHERE series=?", (int(i),))
 
     # ------------------------------------------------------------------ files
     async def file(self, r, kind="jpeg", quality=93, size=None, screen=None, title="", i=0):

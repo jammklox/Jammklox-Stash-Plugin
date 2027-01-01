@@ -129,6 +129,11 @@ class Stash:
                 return out
         return (await page(0))[1]                       # something is added or deleted all the time: then all at once
 
+    async def loved(self):
+        """Stash's o-counter: {picture: number}, only those above 0. A new number does not change the date of a picture, so they are always read all."""
+        d = await self.gql("{ findImages(image_filter: {o_counter: {value: 0, modifier: GREATER_THAN}}, filter: {per_page: -1}) { images { id o_counter } } }")
+        return {int(x["id"]): int(x["o_counter"] or 0) for x in d["findImages"]["images"]}
+
     async def _by_ids(self, ids, fields, size=500):
         out, parts = [], [ids[i:i + size] for i in range(0, len(ids), size)]
         while parts:
@@ -149,8 +154,13 @@ class Stash:
 
     async def live(self, ids):
         """What the rules need to know, as it is right now: {id: item}. Deleted pictures are missing."""
+        ids, gate = list(ids), asyncio.Semaphore(3)
+
+        async def part(k):
+            async with gate:
+                return await self._by_ids(ids[k:k + 100], LIVE, 100)
         out = {}
-        for x in await self._by_ids(list(ids), LIVE, 100):
+        for x in [x for p in await asyncio.gather(*(part(k) for k in range(0, len(ids), 100))) for x in p]:
             i = self._item(x)
             g = x.get("galleries") or []
             i["gallery_tags"] = [int(t["id"]) for y in g for t in y.get("tags") or []]

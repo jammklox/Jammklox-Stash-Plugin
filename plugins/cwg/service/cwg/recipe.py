@@ -7,24 +7,25 @@ from . import shapes as G
 from .colors import rgb
 from .rules import text_reason
 
-MOST_LAYERS, MOST_TEXT = 200, 4000
+MOST_LAYERS, MOST_TEXT, MOST_TILES = 200, 4000, 8000
 MOST_PIXELS, SMALLEST, LONGEST = 40_000_000, 240, 12000
 COLORS = ("bg", "bg2", "fg", "accent", "accent2")
+LOOKS = (*R.LOOKS, R.COPY)
 SPOT = {"x": (-2, 3), "y": (-2, 3), "w": (0.004, 4), "h": (0.004, 4), "rot": (-360, 360), "op": (0, 1)}
 SOFT = {"shadow": (0, 1.5), "glow": (0, 1.5), "outline": (0, 0.06)}
 FIELDS = {   # per kind of layer: numbers (lowest, highest), one of a list, colors, switches
     "photo": (dict(SPOT, fx=(0, 1), fy=(0, 1), zoom=(1, 30), r=(0, 0.5), border=(0, 0.1), seed=(0, 1e9), look_k=(0, 1), blur=(0, 0.2), dark=(0, 1), shadow=(0, 1.5)),
-              {"shape": G.SHAPES, "look": R.LOOKS, "blend": R.BLENDS}, ("line",), ("flip", "off")),
-    "cut": (dict(SPOT, **SOFT, soft=(0, 3), r=(0, 0.5), seed=(0, 1e9), look_k=(0, 1)), {"shape": G.SHAPES, "look": R.LOOKS, "blend": R.BLENDS}, ("line", "glow_color"), ("flip", "off")),
+              {"shape": G.SHAPES, "look": LOOKS, "blend": R.BLENDS}, ("line",), ("flip", "off")),
+    "cut": (dict(SPOT, **SOFT, soft=(0, 3), r=(0, 0.5), seed=(0, 1e9), look_k=(0, 1)), {"shape": G.SHAPES, "look": LOOKS, "blend": R.BLENDS}, ("line", "glow_color"), ("flip", "off")),
     "text": (dict(SPOT, size=(0, 0.8), most=(0.01, 0.8), k=(0.4, 4), tracking=(-0.08, 0.6), leading=(0.6, 2.5), plate_op=(0, 1)),
-             {"align": ("left", "center", "right"), "valign": ("top", "middle", "bottom"), "fx": R.FX, "plate": R.PLATES}, ("color", "accent", "stroke", "plate_color"), ("upper", "off")),
+             {"align": ("left", "center", "right"), "valign": ("top", "middle", "bottom"), "fx": R.FX, "plate": R.PLATES}, ("color", "accent", "stroke", "plate_color"), ("upper", "off", "credit")),
     "shape": (dict(SPOT, r=(0, 0.5), line=(0, 0.1), seed=(0, 1e9), shadow=(0, 1.5), glow=(0, 1.5)), {"shape": G.SHAPES, "blend": R.BLENDS}, ("color", "glow_color"), ("off",)),
     "shade": (dict(SPOT), {"side": ("top", "right", "bottom", "left")}, ("color",), ("off",)),
     "veil": (dict(SPOT, k=(0.1, 4), r=(0, 0.5)), {"kind": ("blur", "pixel", "bar"), "shape": G.SHAPES}, ("color",), ("off",)),
 }
-GROUND = ({"size": (0.2, 5), "angle": (-360, 360), "seed": (0, 1e9), "k": (0, 1), "fx": (0, 1), "fy": (0, 1), "zoom": (1, 10), "blur": (0.002, 0.2), "dark": (0, 1)},
-          {"kind": (*G.PATTERNS, "words", "blur"), "look": R.LOOKS}, ("a", "b", "c", "tint"), ("hollow",))
-GRADE = ({"k": (0, 1), "grain": (0, 1), "vignette": (0, 1), "bloom": (0, 1)}, {"look": R.LOOKS}, (), ())
+GROUND = ({"size": (0.2, 5), "angle": (-360, 360), "seed": (0, 1e9), "k": (0, 1), "fx": (0, 1), "fy": (0, 1), "zoom": (1, 10), "blur": (0.002, 0.2), "dark": (0, 1), "mix": (0, 1)},
+          {"kind": (*G.PATTERNS, "words", "blur", "mosaic"), "look": LOOKS}, ("a", "b", "c", "tint"), ("hollow",))
+GRADE = ({"k": (0, 1), "grain": (0, 1), "vignette": (0, 1), "bloom": (0, 1)}, {"look": LOOKS}, (), ())
 
 
 def number(v, lo, hi):
@@ -56,6 +57,14 @@ def fields(x, rules):
     return out
 
 
+def tone(t):
+    """The numbers of a copied look: brightness, tints from dark to bright, strength of the colors."""
+    y, c = [number(v, 0, 1) for v in t["y"]], [[number(v, -0.5, 0.5) for v in x] for x in t["c"]]
+    if len(y) != len(R.STEPS) or not 2 <= len(c) <= 9 or any(len(x) != 2 for x in c):
+        raise ValueError("this is no look")
+    return {"y": y, "c": c, "s": number(t["s"], 0, 1)}
+
+
 def size(w, h):
     w, h = int(w), int(h)
     if min(w, h) < SMALLEST or max(w, h) > LONGEST or w * h > MOST_PIXELS:
@@ -71,10 +80,17 @@ def check(r, people=None):
     out["palette"] = dict({k: color(p.get(k) or d) for k, d in (("bg", "#14161c"), ("bg2", "#2b3040"), ("fg", "#ffffff"), ("accent", "#ff5c8a"), ("accent2", "#5cc8ff"))}, scheme=str(p.get("scheme") or "")[:20])
     if any(not v.startswith("#") for k, v in out["palette"].items() if k != "scheme"):
         raise ValueError("a palette needs real colors")
+    if p.get("tone"):
+        out["palette"]["tone"] = tone(p["tone"])
     b = r.get("bg") or {}
     out["bg"] = fields(b, GROUND)
-    if out["bg"].get("kind") == "blur":
+    if out["bg"].get("kind") in ("blur", "mosaic"):
         out["bg"]["pic"] = int(b["pic"])
+    if out["bg"].get("kind") == "mosaic":
+        n, m, t = int(b["cols"]), int(b["rows"]), [int(v) for v in b["tiles"]]
+        if min(n, m) < 2 or n * m > MOST_TILES or len(t) != n * m:
+            raise ValueError("a mosaic needs a picture for every tile, %d at most" % MOST_TILES)
+        out["bg"].update(cols=n, rows=m, tiles=t)
     if out["bg"].get("kind") == "words":
         out["bg"].update(text=str(b.get("text") or "")[:200], font=str(b.get("font") or "")[:80])
         if text_reason(out["bg"]["text"]):
@@ -109,7 +125,10 @@ def check(r, people=None):
     if isinstance(r.get("reserve"), dict):
         out["reserve"] = {k: number(r["reserve"].get(k) or 0, 0, 0.45) for k in ("top", "right", "bottom", "left")}
     if isinstance(r.get("made"), dict):
-        out["made"] = {k: r["made"][k] for k in ("layout", "picks", "text", "cat", "caption", "style") if k in r["made"]}
+        m = r["made"]
+        out["made"] = {k: m[k] for k in ("layout", "picks", "text", "cat", "caption", "style") if k in m}
+        if isinstance(m.get("seeds"), dict):             # for variations later on
+            out["made"]["seeds"] = {k: int(number(m["seeds"].get(k) or 0, 0, 1e12)) for k in "lpct"}
     if people:
         stickers(out, people)
     return out

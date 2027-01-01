@@ -63,12 +63,13 @@ class Eyes:
         return e
 
     def mask(self, e, size, points, labels, whole=True):
-        """MobileSAM's answer (above 0: belongs to it). whole: the best of its big answers, otherwise the best of all."""
+        """MobileSAM's answer (above 0: belongs to it). whole: the best of its three answers of different size, for somebody as a whole.
+        Otherwise its first one, the only one that is made for clicks: measured on faces, the others were useless in every third case."""
         w, h = size
         k = 1024 / max(w, h)
         m, iou = self.run("sam-decoder", {"image_embeddings": e, "point_coords": (np.asarray(points, np.float32) * k)[None], "point_labels": np.asarray(labels, np.float32)[None],
                                           "mask_input": np.zeros((1, 1, 256, 256), np.float32), "has_mask_input": np.zeros(1, np.float32), "orig_im_size": np.array([h, w], np.float32)})[:2]
-        return m[0, int(iou[0][1:].argmax()) + 1 if whole else int(iou[0].argmax())]
+        return m[0, int(iou[0][1:].argmax()) + 1 if whole else 0]
 
     def edges(self, im, people):
         """MODNet's mask of everybody together: it wants to see little else, so it gets the part of the picture with the people."""
@@ -102,16 +103,20 @@ class Eyes:
 
     def click(self, im, job):
         size = np.array(im.size, np.float32)
-        points, labels = [np.array(p[:2]) * size for p in job["points"]], [int(bool(p[2])) for p in job["points"]]
-        if job.get("box"):
-            b = np.array(job["box"]).reshape(2, 2) * size
-            points, labels = [*points, *b], [*labels, 2, 3]
-        else:
-            points, labels = [*points, np.zeros(2)], [*labels, -1]                       # "no box", as the model was trained
+        clicks, labels = [np.array(p[:2]) * size for p in job["points"]], [int(bool(p[2])) for p in job["points"]]
+        mine, b = [p for p, y in zip(clicks, labels) if y], np.array(job["box"]).reshape(2, 2) * size if job.get("box") else None
+        if b is not None and any((p < b[0] - 0.1 * (b[1] - b[0])).any() or (p > b[1] + 0.1 * (b[1] - b[0])).any() for p in mine):
+            b = None                                     # the user shows that it is somewhere else
+        if b is None:
+            points, labels = [*clicks, np.zeros(2)], [*labels, -1]                       # "no box", as the model was trained
+        elif clicks:
+            points, labels = [*clicks, *b], [*labels, 2, 3]
+        else:                                            # the middle helps a lot when the box is a bit off
+            points, labels = [b.mean(0), *b], [1, 2, 3]
         L = self.mask(self.embed(im, job.get("key")), im.size, points, labels, whole=False)
         S, body = 1 / (1 + np.exp(-np.clip(L, -20, 20))), max(1.0, float(np.sqrt((L > 0).sum())))
         a = K.step(K.fit_edges(K.gray(im), S, max(2, round(0.012 * body))), 0.25, 0.75)
-        a = K.tidy(np.where(K.shrink(L > 0, max(1, round(0.018 * body))), 1, a), [(p[0], p[1], 1.0) for p, y in zip(points, labels) if y == 1])
+        a = K.tidy(np.where(K.shrink(L > 0, max(1, round(0.018 * body))), 1, a), [(p[0], p[1], 1.0) for p in mine])
         out = png(a)
         return {"bytes": [len(out)]}, out
 

@@ -168,6 +168,13 @@ class Kit:
         spots = [(x, y, w, h, v if h < 0.5 or not self.wide else a, {"align": a, "valign": v}) for a, x in ((("left", x0), ("right", x1 - w)) if self.wide else (("center", x0),)) for v, y in (("bottom", y1 - h), ("top", y0))]
         return dict(self.words(*spots[0][:4], most=min(0.13, self.most(n)), fx="shadow"), spots=spots)
 
+    def credit(self, names):
+        """A small line in a corner that says who is to be seen. It is no part of the caption."""
+        x0, y0, x1, y1 = self.free
+        w, h, text = (x1 - x0) * (0.46 if self.wide else 1), self.v(0.03), " · ".join(names[:6])
+        spots = [(x, y, w, h, side, {"align": a}) for side, y in (("bottom", y1 - h), ("top", y0)) for a, x in ((("right", x1 - w), ("left", x0)) if self.wide else (("right", x0), ("left", x0)))]
+        return {"t": "text", "text": text, "credit": True, "x": spots[0][0], "y": spots[0][1], "w": w, "h": h, "font": "poppins", "align": "right", "valign": "middle", "size": 0.018, "color": "fg", "accent": "fg", "fx": "shadow", "op": 0.85, "spots": spots}
+
     def lines(self, L):
         """Where the lines of a text really stand: [(top, bottom)], from the first to the last."""
         b, x, y, w, h = R.block(L, self.fonts, 1 / self.ux, 1 / self.uy)
@@ -246,7 +253,7 @@ def focus(k):
         f = min(1.0, g.w / (w * k.W * k.rule))
         w, h, edge = w * f, h * f, edge and f == 1
     px = x0 + (x1 - x0 - w) * k.rng.choice((0.5, 0.5, 0.18, 0.82) if k.A > 1.5 else (0.5,))
-    k.bg = {"kind": "blur", "pic": g.pic, "dark": 0.42, "blur": 0.05, "fx": 0.5, "fy": 0.45, "zoom": 1.15}
+    k.bg = {"kind": "blur", "pic": g.pic, "dark": 0.42, "blur": 0.05, "fx": 0.5, "fy": 0.45, "zoom": 1.15, **({"look": k.style["look"]} if k.style.get("look") not in (None, "none") else {})}
     return [k.framed(g, px, y0 + (y1 - y0 - h) / 2 if not edge else 0, w, h, shadow=1, **({"r": 0, "border": 0, "shape": "rect"} if edge else {}))]
 
 

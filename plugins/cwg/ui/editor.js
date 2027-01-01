@@ -39,16 +39,20 @@ window.CwgParts.editor = function (kit) {
     if (typeof sel === "number" && !E.recipe.layers[sel]) sel = "all";
     keep(); fit(); about(); drawList(); drawProps(); frame(); paint(); kit.foot();
   }
-  async function save(asCopy) {
+  /* What was changed or opened while it was being saved does not count as saved. */
+  var save = kit.once(async function (asCopy) {
+    var x = E, was = last, title = E.title, i = asCopy ? null : E.i, r;
     try {
-      var r = await kit.api("save", { recipe: E.recipe, title: E.title, i: asCopy ? null : E.i });
-      E.i = r.i; E.dirty = false; keep(); kit.foot(); kit.say(T("Saved in the gallery.", "In der Galerie gespeichert."));
+      try { r = await kit.api("save", { recipe: x.recipe, title: title, i: i }); } catch (e) {
+        if (!i || !/no longer exists/.test(e.message)) throw e;
+        r = await kit.api("save", { recipe: x.recipe, title: title, i: null });               // deleted in the gallery meanwhile: saved as a new one
+      }
+      x.i = r.i;
+      if (E === x) { x.dirty = last !== was || x.title !== title; keep(); kit.foot(); }
+      kit.say(T("Saved in the gallery.", "In der Galerie gespeichert."));
       return true;
-    } catch (e) {
-      if (/no longer exists/.test(e.message) && E.i) { E.i = null; return save(); }         // deleted in the gallery meanwhile: saved as a new one
-      kit.oops(e); return false;
-    }
-  }
+    } catch (e) { kit.oops(e); return false; }
+  });
   async function toStash() {
     if (!kit.parts.gallery.ready() || (E.dirty || !E.i) && !await save()) return;
     kit.parts.gallery.add([E.i]);
@@ -238,7 +242,9 @@ window.CwgParts.editor = function (kit) {
       [T("Cover", "Abdeckung"), "EyeSlash", function () { insert({ t: "veil", kind: "blur", shape: "rect", r: 0.015, x: 0.35, y: 0.42, w: 0.3, h: 0.14, k: 1.2 }); }]];
     return h("div", { class: "cwg-adds" }, b.map(function (x) { return h("button", { type: "button", class: "cwg-b", onclick: x[2] }, kit.icon(x[1], "+"), " ", x[0]); }));
   }
-  function label(L) { return L.t === "text" ? L.text.replace(/[#*]|---/g, "").replace(/\s+/g, " ").trim().slice(0, 40) || "Text" : L.t === "shape" ? name("shape", L.shape || "rect") : L.t === "shade" ? name("layer", "shade") + ", " + name("side", L.side || "bottom").toLowerCase() : L.t === "veil" ? name("veil", L.kind || "blur") : name("layer", L.t) + " #" + L.pic; }
+  function label(L) { return L.credit ? T("Names of the performers", "Namen der Darsteller") : L.t === "text" ? L.text.replace(/[#*]|---/g, "").replace(/\s+/g, " ").trim().slice(0, 40) || "Text" : L.t === "shape" ? name("shape", L.shape || "rect") : L.t === "shade" ? name("layer", "shade") + ", " + name("side", L.side || "bottom").toLowerCase() : L.t === "veil" ? name("veil", L.kind || "blur") : name("layer", L.t) + " #" + L.pic; }
+  /* The looks a picture can get. The one of a copied style only if this design has one. */
+  function looks() { return S.lists.looks.concat(E.recipe.palette.tone ? ["copy"] : []); }
   function tiny(L) {
     if (L.t === "photo") return kit.still(L.pic);
     if (L.t === "cut") return h("img", { src: kit.url("cut", { pic: L.pic, who: L.who, w: 80, v: fresh || null }), alt: "", loading: "lazy", draggable: "false" });
@@ -296,7 +302,7 @@ window.CwgParts.editor = function (kit) {
         h("div", { class: "cwg-five" }, ["bg", "bg2", "fg", "accent", "accent2"].map(function (k) {
           return h("label", null, h("input", { type: "color", value: pal[k], oninput: function (e) { pal[k] = e.target.value; paint(true); }, onchange: function () { commit(); paint(); } }), h("small", null, name("color", k)));
         })),
-        kit.field(T("Look", "Stil"), kit.select(G.look || "none", kit.named("look", S.lists.looks), function (v) { if (v === "none") delete G.look; else G.look = v; commit(); drawProps(); paint(); })),
+        kit.field(T("Look", "Stil"), kit.select(G.look || "none", kit.named("look", looks()), function (v) { if (v === "none") delete G.look; else G.look = v; commit(); drawProps(); paint(); })),
         G.look && kit.slider(T("strength", "Stärke"), G.k === undefined ? 1 : G.k, 0, 1, 0.01, function (v) { G.k = v; paint(true); }, { show: pct, done: function () { commit(); paint(); } }),
         gs(T("Grain", "Korn"), "grain"), gs(T("Vignette", "Vignette"), "vignette"), gs(T("Bloom", "Überstrahlen"), "bloom")];
     } else if (sel === "ground") out = ground(r.bg);
@@ -311,7 +317,7 @@ window.CwgParts.editor = function (kit) {
         sl(T("Zoom", "Zoom"), "zoom", 1, 8, 0.02, 1, function (v) { return v.toFixed(2) + " ×"; }),
         pick(T("Shape", "Form"), "shape", "shape", S.lists.shapes, "rect", true), (!L.shape || L.shape === "rect" || L.shape === "hexagon" || L.shape === "diamond") && sl(T("Round corners", "Runde Ecken"), "r", 0, 0.25, 0.002, 0, len),
         sl(T("Border", "Rahmen"), "border", 0, 0.05, 0.001, 0, len), L.border > 0 && col(T("Color of the border", "Rahmenfarbe"), "line", "fg"), sl(T("Shadow", "Schatten"), "shadow", 0, 1.5, 0.05, 0, pct),
-        pick(T("Look", "Stil"), "look", "look", S.lists.looks, "none", true), L.look && sl(T("strength", "Stärke"), "look_k", 0, 1, 0.01, 1, pct), sl(T("Blur", "Unschärfe"), "blur", 0, 0.08, 0.001, 0, len), sl(T("Darker", "Dunkler"), "dark", 0, 1, 0.01, 0, pct));
+        pick(T("Look", "Stil"), "look", "look", looks(), "none", true), L.look && sl(T("strength", "Stärke"), "look_k", 0, 1, 0.01, 1, pct), sl(T("Blur", "Unschärfe"), "blur", 0, 0.08, 0.001, 0, len), sl(T("Darker", "Dunkler"), "dark", 0, 1, 0.01, 0, pct));
       if (L.t === "cut") {
         var parts = i ? i.parts.filter(function (p) { return p.boxes.length; }) : [];
         out.push(h("div", { class: "cwg-row" }, h("button", { class: "cwg-b", onclick: function () { kit.parts.cuts.chooseCut(function (c, a) { info[a.id] = a; E.recipe.layers[sel] = asCut(c, a, null, copy(L)); commit(); drawList(); drawProps(); frame(); paint(); }, null, i && i.perfs); } }, T("Other cutout", "Anderer Freisteller")),
@@ -321,7 +327,7 @@ window.CwgParts.editor = function (kit) {
           sl(T("Outline", "Kontur"), "outline", 0, 0.03, 0.001, 0, len), forced[sel] && h("p", { class: "cwg-dim cwg-tip" }, T("Different people in one design always keep a thin outline, so that nobody takes them for one photo.", "Verschiedene Personen in einem Design behalten immer eine dünne Kontur, damit sie niemand für ein Foto hält.")),
           (L.outline > 0 || forced[sel]) && col(T("Color of the outline", "Konturfarbe"), "line", "fg"), sl(T("Glow", "Leuchten"), "glow", 0, 1.5, 0.05, 0, pct), L.glow > 0 && col(T("Color of the glow", "Leuchtfarbe"), "glow_color", "accent"),
           sl(T("Shadow", "Schatten"), "shadow", 0, 1.5, 0.05, 0, pct), sl(T("Soft where it is cut off", "Weich, wo abgeschnitten"), "soft", 0, 3, 0.05, 1, pct),
-          pick(T("Look", "Stil"), "look", "look", S.lists.looks, "none", true), L.look && sl(T("strength", "Stärke"), "look_k", 0, 1, 0.01, 1, pct),
+          pick(T("Look", "Stil"), "look", "look", looks(), "none", true), L.look && sl(T("strength", "Stärke"), "look_k", 0, 1, 0.01, 1, pct),
           kit.field(T("Only inside of a shape", "Nur innerhalb einer Form"), kit.select(L.shape || "", [["", T("no", "nein")]].concat(kit.named("shape", S.lists.shapes)), function (v) { put({ shape: v || null }); })));
       }
       if (L.t === "text") {
@@ -391,15 +397,18 @@ window.CwgParts.editor = function (kit) {
     function spot(j, v) { var a = (b.at || [0.5, 0.5]).slice(); a[j] = v; set({ at: a }, true); }
     function picture(a) { var f = focus(a); info[a.id] = a; E.recipe.bg = { kind: "blur", pic: a.id, fx: f[0], fy: f[1], zoom: 1.1, blur: 0.04, dark: 0.35 }; commit(); drawProps(); drawList(); paint(); }
     return [h("h4", null, T("Background", "Hintergrund")),
-      kit.chips(S.lists.patterns.concat(["blur"]).map(function (k) { return [k, [k === "blur" ? h("span", { class: "fill" }, kit.icon("Image", "")) : h("img", { src: kit.url("sample", { pattern: k, scheme: S.lists.schemes[pal.scheme] ? pal.scheme : "sunset" }), alt: "", loading: "lazy" }), h("span", null, name("pattern", k))]]; }), [b.kind], function (v) {
+      kit.chips(S.lists.patterns.concat(["blur"], b.kind === "mosaic" ? ["mosaic"] : []).map(function (k) { return [k, [k === "blur" || k === "mosaic" ? h("span", { class: "fill" }, kit.icon(k === "blur" ? "Image" : "TableCells", "")) : h("img", { src: kit.url("sample", { pattern: k, scheme: S.lists.schemes[pal.scheme] ? pal.scheme : "sunset" }), alt: "", loading: "lazy" }), h("span", null, name("pattern", k))]]; }), [b.kind], function (v) {
         if (v[0] === "blur") { kit.parts.cuts.choosePicture(picture); drawProps(); return; }
+        if (v[0] === "mosaic") return;
         E.recipe.bg = { kind: v[0], seed: b.seed || 1, size: b.size || 1, k: b.k === undefined || b.kind === "blur" ? 0.6 : b.k }; ["a", "b", "c", "angle", "at"].forEach(function (k) { if (b[k] !== undefined) E.recipe.bg[k] = b[k]; });
         if (v[0] === "words") Object.assign(E.recipe.bg, { text: ((E.recipe.made || {}).text || "CWG").replace(/[#*\n]|---/g, " ").trim().slice(0, 80), font: "anton" });
         commit(); drawProps(); paint();
-      }, { one: true, must: true, cls: "pics" })].concat(b.kind === "blur" ? [
+      }, { one: true, must: true, cls: "pics" })].concat(b.kind === "mosaic" ? [
+        h("p", { class: "cwg-dim cwg-tip" }, T(kit.num(b.tiles.length) + " small pictures. You can put text and cutouts on it.", kit.num(b.tiles.length) + " kleine Bilder. Du kannst Text und Freisteller darauf setzen.")), sl(T("Adapt their colors", "Farben anpassen"), "mix", 0, 1, 0.01, 0.35, pct)
+      ] : b.kind === "blur" ? [
         h("button", { class: "cwg-b", onclick: function () { kit.parts.cuts.choosePicture(picture); } }, T("Other picture", "Anderes Bild")),
         sl(T("Blur", "Unschärfe"), "blur", 0.002, 0.15, 0.002, 0.04, pct), sl(T("Darker", "Dunkler"), "dark", 0, 1, 0.01, 0.35, pct), sl(T("Zoom", "Zoom"), "zoom", 1, 6, 0.05, 1.1, function (v) { return v.toFixed(2) + " ×"; }),
-        kit.field(T("Look", "Stil"), kit.select(b.look || "none", kit.named("look", S.lists.looks), function (v) { set({ look: v === "none" ? null : v }); })), col(T("Tint", "Tönung"), "tint", null, T("none", "ohne")), b.tint && sl(T("strength", "Stärke"), "k", 0, 1, 0.01, 0.3, pct)
+        kit.field(T("Look", "Stil"), kit.select(b.look || "none", kit.named("look", looks()), function (v) { set({ look: v === "none" ? null : v }); })), col(T("Tint", "Tönung"), "tint", null, T("none", "ohne")), b.tint && sl(T("strength", "Stärke"), "k", 0, 1, 0.01, 0.3, pct)
       ] : [
         b.kind === "words" && h("input", { class: "cwg-in full", value: b.text || "", maxlength: 200, oninput: function (e) { set({ text: e.target.value }, true); }, onchange: commit }), b.kind === "words" && kit.field(T("Font", "Schrift"), kit.fontField(b.font, function (v) { set({ font: v }); })), b.kind === "words" && kit.check(T("only the outlines", "nur die Umrisse"), b.hollow, function (v) { set({ hollow: v || null }); }),
         col(T("Ground", "Grund"), "a", "bg"), b.kind !== "plain" && col(T("Pattern", "Muster"), "b", "bg2"), b.kind !== "plain" && col(T("Ground runs into", "Grund verläuft nach"), "c", null, T("no other color", "keiner anderen Farbe")),
