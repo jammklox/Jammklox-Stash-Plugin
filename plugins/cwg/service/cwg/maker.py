@@ -13,17 +13,21 @@ import random
 import time
 
 import numpy as np
+from PIL import Image
 
 from . import colors as C
 from . import layouts as Y
 from . import masks as K
+from . import mosaic as M
 from . import recipe as P
 from . import render as R
 from . import text as T
 from .captions import fill, plain
 from .cuts import ALL
 from .media import NoPicture
+from .neighbors import PARTS
 from .sources import NEAR, Blocked
+from .taste import OPEN
 
 log = logging.getLogger("cwg")
 WARM = 0.2                       # how much chance: 0 = always the best one
@@ -43,7 +47,8 @@ GRAPHIC = ("rays", "rings", "spiral", "stripes", "dots", "checker", "waves", "he
 
 
 class Empty(ValueError):
-    """Nothing fits. code: none (no such picture), small (not enough pixels), cuts (no good cutout), text (no such caption), layout."""
+    """Nothing fits. code: none (no such picture), small (not enough pixels), cuts (no good cutout), text (no such caption), layout,
+    take (the picture the user wants in it has no place there)."""
 
     def __init__(self, code, text):
         super().__init__(text)
@@ -57,15 +62,26 @@ def bits(a, b):
 
 
 class Maker:
-    def __init__(self, store, sources, media, cuts, captions, fonts, settings):
+    def __init__(self, store, sources, media, cuts, captions, fonts, settings, taste, manners=None):
+        """manners: a function that gives the numbers of a copied style (mimic.py)"""
         self.store, self.sources, self.media, self.cuts, self.captions, self.fonts, self.settings = store, sources, media, cuts, captions, fonts, settings
+        self.taste, self.manners = taste, manners or (lambda i: None)
         self.recent = collections.deque(maxlen=400)      # pictures in the last suggestions: not again at once
         self.ready = None                                # all stored cutouts as arrays
 
     # ------------------------------------------------------------------ one suggestion
     async def make(self, q):
-        """q: {type, w, h, layout, from, same, rule, k, scheme, own, pattern, look, edit, font, cuts, text, cats, tags, fav, reserve, screens, seeds, keep}"""
+        """q: {type, w, h, layout, from, same, rule, k, scheme, own, pattern, look, edit, font, cuts, text, cats, tags, fav, reserve, screens, seeds, keep}
+        take: pictures that have to be in it (one at least, as many as there is room for); manner: the number of a copied style;
+        credit: a small line with the names of the performers"""
         w, h = P.size(q["w"], q["h"])
+        take = list(dict.fromkeys(int(p) for p in q.get("take") or ()))[:40]
+        if take:
+            ok = await self.sources.allowed(take)
+            take = [p for p in take if p in ok]
+            if not take:
+                raise Empty("take", "this picture may not be used")
+        q = dict(q, take=take, manner=self.manners(q["manner"]) if q.get("manner") else None)
         seeds = {k: int((q.get("seeds") or {}).get(k) or random.randrange(1, 10 ** 9)) for k in "lpct"}
         n = max(1, min(4, int(q.get("screens") or 1)))
         if n == 1:
@@ -76,11 +92,53 @@ class Maker:
             k = dict(keep, **({"palette": out["palette"], "style": out["made"]["style"]} if out else {}))
             if i and q.get("type") != "caption":
                 k["text"] = ""                           # an own text stands on the first screen only
-            one = await self._one(dict(q, keep=k, screens=1), w // n, h, {a: s + 7919 * i * (a in "lpt") for a, s in seeds.items()}, screen=i, picks=picks)
+            left = [p for p in q["take"] if out is None or p not in {x[0] for x in out["made"]["picks"]}]
+            one = await self._one(dict(q, keep=k, screens=1, take=left), w // n, h, {a: s + 7919 * i * (a in "lpt") for a, s in seeds.items()}, screen=i, picks=picks)
             picks = picks and picks[len(one["made"]["picks"]):]
             out = self._beside(out, one, i, n, w, h)
         out["made"]["seeds"] = seeds
         return out
+
+    async def mosaic(self, q, tiles, job=None):
+        """One picture out of many. q as for make(), and tiles: about how many, shape: of a tile, mix: how far their colors are adapted.
+        take or keep.picks: the picture that is formed; from: where the tiles come from."""
+        w, h = P.size(q["w"], q["h"])
+        seeds = {k: int((q.get("seeds") or {}).get(k) or random.randrange(1, 10 ** 9)) for k in "lpct"}
+        keep, take = q.get("keep") or {}, [int(p) for p in q.get("take") or ()]
+        rows = [r for r in q.get("from") or () if isinstance(r, dict)] or [{}]
+        want = Y.Want("photo", 1, 1)
+        g = await self._kept(want, keep["picks"][0], rows[0]) if keep.get("picks") else None
+        if g is None and take:
+            g = await self._given(want, take, rows[0], w, h, 0, True)
+            if g is None:
+                raise Empty("take", "this picture may not be used")
+        if g is None:
+            g = (await self.find([want], dict(q, take=(), lean=0), w, h, 0, seeds["p"], [], set(), None))[0]
+        self.recent.append(g.pic)
+        ids = np.unique(np.concatenate([(await asyncio.to_thread(self.sources.pool, r))["id"] for r in rows]))
+        shape = q.get("shape") if q.get("shape") in M.SHAPES else "square"
+        cols, lines = M.grid(q.get("tiles") or 1200, w / h, shape)
+        ids = await asyncio.to_thread(tiles.choose, ids, min(M.MANY, max(1500, 4 * cols * lines)), seeds["p"])
+        await tiles.make([int(i) for i in ids if i != g.pic], job)
+        have, signs = await asyncio.to_thread(tiles.signs, [int(i) for i in ids if i != g.pic], shape)
+        if len(have) < 12:
+            raise Empty("none", "a mosaic needs more pictures than fit this choice")
+        style = {"font": "poppins", "head": "poppins", "look": "none", "margin": 0.045}
+        text, cat, caption = self._text(q, keep, "wallpaper", seeds)
+        kit = Y.Kit(w, h, random.Random(seeds["l"]), style, text, q.get("reserve"), 0, self.fonts)
+        p = kit.photo(g, 0, 0, 1, 1)
+        bg = {"kind": "mosaic", "pic": g.pic, "fx": p["fx"], "fy": p["fy"], "zoom": p["zoom"], "cols": cols, "rows": lines, "mix": 0.4 if q.get("mix") is None else q["mix"]}
+        im = await self.media.same(g.pic, max(640, 3 * max(cols, lines)))
+        goal = await asyncio.to_thread(im.resize, (3 * cols, 3 * lines), Image.LANCZOS, R.window({"w": 1, "h": 1, "fx": p["fx"], "fy": p["fy"], "zoom": p["zoom"]}, *im.size, w, h), 3.0)
+        bg["tiles"] = await asyncio.to_thread(M.match, goal, have, signs, cols, lines, seeds["l"])
+        names = self.names([g]) if q.get("credit", self.settings.get("credit")) else ()
+        layers = [*([kit.own()] if kit.letters() else []), *([kit.credit(names)] if names else [])]
+        r = {"type": "wallpaper", "w": w, "h": h, "bg": bg, "layers": layers, "grade": {}, "palette": keep.get("palette") or C.palette("picture", random.Random(seeds["c"]), await asyncio.to_thread(C.dominant, g.small)), "reserve": q.get("reserve") or {},
+             "made": {"layout": "tiles", "picks": [[g.pic, None, None]], "text": text, "cat": cat, "caption": caption, "style": style}}
+        await asyncio.to_thread(self.letters, r, {g.pic: (g.small, (g.w, g.h)), "tiles": {}}, {}, [g])
+        r = P.check(r, self.people)
+        r["made"]["seeds"] = seeds
+        return r
 
     def _beside(self, out, one, i, n, w, h):
         """Puts the design for one screen next to the others."""
@@ -102,6 +160,8 @@ class Maker:
         keep, kind = q.get("keep") or {}, "caption" if q.get("type") == "caption" else "wallpaper"
         text, cat, caption = self._text(q, keep, kind, seeds)
         look = self.captions.style(cat) if cat else {}
+        # Some suggestions ignore the taste, so that there is always something new.
+        q = dict(q, lean=0.45 * self.settings["taste"]["k"] if self.taste.on() and random.Random(seeds["p"] + 5).random() >= OPEN else 0)
         names = [keep["layout"]] if keep.get("layout") in Y.LAYOUTS else None
         if names is None:
             want = q.get("layout") or "any"
@@ -111,7 +171,7 @@ class Maker:
             if want and len(want) == 1 and want[0] in Y.LAYOUTS and not odds.get(want[0]) and kind in Y.LAYOUTS[want[0]][1]["types"]:
                 odds[want[0]] = 1.0                      # asked for by name
             liked = [k for k in look.get("layouts") or () if odds.get(k)]
-            odds = {k: v * (3 if k in liked else 1) * (1.6 if q.get("cuts") == "yes" and Y.LAYOUTS[k][1]["cuts"] else 1) for k, v in odds.items() if v > 0}
+            odds = {k: v * (3 if k in liked else 1) * (1.6 if q.get("cuts") == "yes" and Y.LAYOUTS[k][1]["cuts"] else 1) * self.room(k, q) * (self.taste.factor("layout", k) if q["lean"] else 1) for k, v in odds.items() if v > 0}
             if not odds:
                 raise Empty("layout", "no layout fits this format and text")
             names = []
@@ -126,9 +186,22 @@ class Maker:
                     return await self._build(name, dict(q, again=again), w, h, kind, seeds, text, cat, caption, look, keep, picks if picks is not None else keep.get("picks"))
                 except Empty as exc:
                     why = why or exc
-            if why.code != "none":
+            if why.code != "none" and not q["take"]:
                 break
         raise why
+
+    @staticmethod
+    def room(name, q):
+        """How well the number of pictures in a layout goes with what the user wants to see in it."""
+        f, n = Y.LAYOUTS[name][1], len(q["take"])
+        need, k = f["photos"] + f["cuts"], 1.0
+        if n:
+            k *= 2.5 if need == n or name == "popout" and n == 1 else 1.0 if need <= n + 2 else 0.5
+        m = q.get("manner")
+        if m and m["use"].get("layout"):
+            k *= 4.0 if (need > 1) == (m["panels"] > 1) else 1.0
+            k *= 2.0 if m["panels"] > 2 and name == ("strips" if m["row"] else "mosaic") else 1.0
+        return k
 
     def _text(self, q, keep, kind, seeds):
         """(text, category, number of the caption)"""
@@ -160,8 +233,14 @@ class Maker:
                 wants = run.send(more)
             except StopIteration as end:
                 layers = end.value
+        there = len({g.pic for g in got} & set(q["take"]))
+        if there < (min(1, len(q["take"])) if q.get("again") else min(len(got), len(q["take"]))):         # first all there is room for, as sharp as they should be
+            raise Empty("take", "this picture does not fit into this layout")
         if kind == "wallpaper" and kit.letters():
             layers = [*layers, kit.own()]
+        if q.get("credit", self.settings.get("credit")):
+            names = self.names(got)
+            layers = [*layers, kit.credit(names)] if names else layers
         pal = keep.get("palette") or await self.palette(random.Random(seeds["c"] + 1), q, look, got)
         bg = kit.bg or dict(style["bg"])
         r = {"type": kind, "w": w, "h": h, "bg": bg, "layers": layers, "grade": dict(style["grade"]), "palette": pal, "reserve": q.get("reserve") or {},
@@ -175,7 +254,17 @@ class Maker:
         self.recent.extend(g.pic for g in got)
         return r
 
+    def names(self, got):
+        """The performers that can be seen in a design, in the order of its pictures."""
+        ids = list(dict.fromkeys(p for g in got for p in ([g.cut["perf"]] if g.cut and g.cut["perf"] else sorted(self.people(g.pic)))))
+        name = dict(self.store.within("SELECT id, name FROM perfs WHERE out IS NULL AND id IN (%s)", ids))
+        return [name[i] for i in ids if i in name]
+
     # ------------------------------------------------------------------ look
+    def choose(self, q, rng, kind, options):
+        """One of them by chance, what the user likes more often (unless this suggestion ignores the taste)."""
+        return self.taste.choose(rng, kind, options) if q.get("lean") else rng.choice(list(options))
+
     def style(self, rng, q, kind, text, look, name):
         """Everything about the look that does not depend on the pictures."""
         def some(key, given, default):
@@ -183,8 +272,8 @@ class Maker:
             v = q.get(given) or "any"
             if v != "any":
                 v = [v] if isinstance(v, str) else list(v)
-                return rng.choice([x for x in v if x in default] or list(default))
-            return rng.choice([x for x in look.get(key) or () if x in default] or list(default))
+                return self.choose(q, rng, given, [x for x in v if x in default] or default)
+            return self.choose(q, rng, given, [x for x in look.get(key) or () if x in default] or default)
         faces = self.fonts.faces
         pairs = [p for p in Y.PAIRS if p[0] in faces and p[1] in faces] or [(next(iter(faces)),) * 2]
         f = q.get("font") or "any"
@@ -197,7 +286,8 @@ class Maker:
                 good = [p for p in good if faces[p[0]].kind != "neon"] or good
             if long > 160:                               # much text needs letters that are easy to read
                 good = [p for p in good if p[1] in ("poppins", "oswald", "dmserif", "elite")] or good
-            head, font = rng.choice(good)
+            head = self.choose(q, rng, "font", [p[0] for p in good])
+            font = next(p[1] for p in good if p[0] == head)
         x = self.fonts.get(head)
         upper = bool(look.get("upper")) and long < 120 or x.caps and rng.random() < 0.75 and long < 160
         if "#" not in (text or "")[:1] and long < 90:    # a short text in the font for headlines
@@ -233,18 +323,34 @@ class Maker:
         if rng.random() < 0.12:
             grade["bloom"] = round(rng.uniform(0.2, 0.5), 2)
         edit = q.get("edit") or "any"
-        if edit != "any":
-            e = EDITS.get(rng.choice([x for x in ([edit] if isinstance(edit, str) else list(edit)) if x in EDITS] or ["clean"]))
+        if edit == "any":                                # one of the finishes with a name, or what was drawn above
+            edit = self.choose(q, rng, "edit", list(EDITS)) if rng.random() < 0.45 else None
+        else:
+            edit = self.choose(q, rng, "edit", [x for x in ([edit] if isinstance(edit, str) else list(edit)) if x in EDITS] or ["clean"])
+        if edit:
+            e = EDITS[edit]
             frame, cut, grade = dict(e.get("frame", frame)), dict(e.get("cut", cut)), dict(e.get("grade", grade))
-        return {"font": font, "head": head, "upper": upper, "fx": fx, "bg": bg, "look": photo, "frame": frame, "cut": cut, "grade": grade, "margin": 0.055 if kind == "caption" else 0.045}
+        m = q.get("manner")
+        if m and m["use"].get("tone"):
+            photo, grade = "copy", {k: m[k] for k in ("grain", "vignette") if m.get(k)}
+        if m and m["use"].get("frame"):
+            frame = dict({k: v for k, v in frame.items() if k == "r"}, **({"border": m["border"], "line": m["line"]} if m.get("border") else {}))
+        return {"font": font, "head": head, "upper": upper, "fx": fx, "bg": bg, "look": photo, "edit": edit, "frame": frame, "cut": cut, "grade": grade, "margin": 0.055 if kind == "caption" else 0.045}
 
     async def palette(self, rng, q, look, got):
+        m = q.get("manner")
+        if not m:
+            return await self._palette(rng, q, look, got)
+        p = dict(m["palette"], scheme="copy") if m["use"].get("colors") else await self._palette(rng, q, look, got)
+        return dict(p, tone=m["tone"]) if m["use"].get("tone") else p
+
+    async def _palette(self, rng, q, look, got):
         v = q.get("scheme") or "any"
         every = [*C.SCHEMES, "picture", "picture", "picture_light"]
         if v == "any":
-            v = rng.choice([s for s in look.get("schemes") or () if s in every] or every)
+            v = self.choose(q, rng, "scheme", [s for s in look.get("schemes") or () if s in every] or every)
         elif not isinstance(v, str):
-            v = rng.choice([s for s in v if s in C.SCHEMES or s in C.AUTO] or every)
+            v = self.choose(q, rng, "scheme", [s for s in v if s in C.SCHEMES or s in C.AUTO] or every)
         found = []
         if v in C.AUTO:
             for g in got[:4]:
@@ -273,6 +379,9 @@ class Maker:
                 row["perfs"] = [same.perf]
             pick = picks[k] if picks and k < len(picks) else None
             g = await self._kept(want, pick, row) if pick else None
+            left = [p for p in q.get("take") or () if p not in taken] if g is None else ()
+            if left:
+                g = await self._given(want, left, row, W, H, rule, q.get("again"))
             if g is None:
                 g = await (self._photo if want.kind == "photo" else self._body)(want, row, q, W, H, rule, rng, taken, [*before, *out])
             taken.add(g.pic)
@@ -289,6 +398,38 @@ class Maker:
             c = next((c for c in cuts if c["who"] == who), cuts[0] if cuts else None)
             return await self._got(pic, roi, c, row) if c else None
         return await self._got(pic, roi, None, row)
+
+    async def _given(self, want, left, row, W, H, rule, again):
+        """The one of these pictures that suits the place best. None: none of them does. again: then also one that is too small or loses a lot."""
+        ok, best, part = await self.sources.allowed(left), None, [str(x) for x in (*(row.get("exact") or ()), *(row.get("parts") or ()))]
+        for pic in [p for p in left if p in ok][:10]:
+            try:
+                size = (await self.media.open(pic, 64))[1]
+                if want.kind == "photo":
+                    sharp, lost = (float(v) for v in self.place(want, float(size[0]), float(size[1]), W, H))
+                    if not again and (rule and sharp < rule * 0.999 or lost > 0.6):
+                        continue
+                    found = [(0.1 * min(2, sharp) - 2 * lost, None)]
+                else:
+                    cuts = await self.cuts.of(pic)
+                    cuts = [c for c in cuts if c["part"] in part] or [c for c in cuts if not c["part"]]
+                    found = [(float(self.suits(Y.Want("cut", want.w, want.h, want.whole, want.at, least=0.2) if again else want, np.array([c["box"]], float), np.array([size], float), np.array([c["edges"]], float), np.array([max(c["neat"], K.CLEAN if c["own"] or again else 0)]),
+                                               np.array([standing(c["points"])]), W, H, rule)[0]), c) for c in cuts[:4]]
+                for v, c in found:
+                    if np.isfinite(v) and (best is None or v > best[0]):
+                        best = v, pic, c
+            except (NoPicture, Blocked) as exc:
+                log.info("picture %d is left out: %s", pic, exc)
+        return await self._got(best[1], self._where(best[1], row) if not (best[2] and best[2]["part"]) else None, best[2], row) if best else None
+
+    def _where(self, pic, row):
+        """Where the chosen part of the body is in this picture, if somebody has looked for it."""
+        for p in row.get("parts") or ():
+            r = self.store.one("SELECT boxes FROM parts WHERE pic=? AND part=? ORDER BY covered", (pic, p))
+            if r:
+                b = json.loads(r[0])
+                return [round(v, 5) for v in (min(x[0] for x in b), min(x[1] for x in b), max(x[0] + x[2] for x in b), max(x[1] + x[3] for x in b))]
+        return None
 
     async def _got(self, pic, roi, cut, row, whose=0):
         """row: what was asked for; whose: the performer the chosen part belongs to."""
@@ -313,10 +454,12 @@ class Maker:
                     faces.append([(head[0] - 0.6 * head[2]) / size[0], (head[1] - 0.9 * head[2]) / size[1], (head[0] + 0.6 * head[2]) / size[0], (head[1] + 0.8 * head[2]) / size[1]])
         return Y.Got(pic, size[0], size[1], faces, roi, cut, [round(v, 5) for v in region] if region else None, perf, small)
 
-    def _base(self, pool, taken, got, again=False):
-        """Points that do not depend on the place: rating, not seen lately, no near copies of what is already in the design."""
+    def _base(self, pool, taken, got, q):
+        """Points that do not depend on the place: rating, taste, not seen lately, no near copies of what is already in the design."""
         n = len(pool["id"])
         s = 0.25 * pool["rating"] / 100
+        if q.get("lean"):
+            s = s + q["lean"] * self.taste.of(pool["id"])
         if self.recent:
             s = s - 1.0 * np.isin(pool["id"], np.fromiter(self.recent, np.int64))
         used = self.sources.used()
@@ -334,24 +477,28 @@ class Maker:
             i = np.flatnonzero(pool["id"] == g.pic)
             if len(i) and pool["phash"][i[0]]:
                 bad |= (bits(pool["phash"], pool["phash"][i[0]]) <= NEAR) & (pool["phash"] != 0)
-        return np.where(bad, s - 5 if again else -np.inf, s)
+        return np.where(bad, s - 5 if q.get("again") else -np.inf, s)
+
+    @staticmethod
+    def place(want, pw, ph, W, H):
+        """(how many pixels a picture has for each one of this box, which share of the picture is cut off). pw, ph: one size or arrays."""
+        bw, bh = want.w * W, want.h * H
+        if want.free:                                     # the box takes the shape of the picture
+            return np.maximum(pw / bw, ph / bh), 0.25 * np.abs(np.log((pw / ph) / (bw / bh)))
+        a = bw / bh
+        cw = np.minimum(pw, ph * a)
+        return cw / bw, 1 - cw * cw / a / (pw * ph)
 
     async def _photo(self, want, row, q, W, H, rule, rng, taken, got):
         pool = await asyncio.to_thread(self.sources.pool, row)
         if not pool["n"]:
             raise Empty("none", "no picture fits this choice")
         pw, ph = pool["w"].astype(float), pool["h"].astype(float)
-        bw, bh = want.w * W, want.h * H
-        if want.free:
-            sharp = np.maximum(pw / bw, ph / bh)          # the box takes the shape of the picture
-            lost = 0.25 * np.abs(np.log((pw / ph) / (bw / bh)))
-        else:
-            a = bw / bh
-            cw = np.minimum(pw, ph * a)
-            sharp, lost = cw / bw, 1 - cw * cw / a / (pw * ph)
-        s = self._base(pool, taken, got, q.get("again")) - 2.0 * lost
+        sharp, lost = self.place(want, pw, ph, W, H)
+        s = self._base(pool, taken, got, q) - 2.0 * lost
         if "roi" in pool and not want.free:               # the chosen part has to be in the box, and big
-            r = pool["roi"]
+            r, bw, a = pool["roi"], want.w * W, want.w * W / (want.h * H)
+            cw = np.minimum(pw, ph * a)
             need = np.maximum((r[:, 2] - r[:, 0]) * pw, (r[:, 3] - r[:, 1]) * ph * a)
             seen = np.maximum(1.5 * need, bw * rule) if rule else 1.5 * need
             s = s + 2.0 * lost - 3.0 * np.maximum(0, need / cw - 1) + 1.6 * np.minimum(0.667, need / np.minimum(np.maximum(seen, need), cw))
@@ -380,11 +527,11 @@ class Maker:
         """All stored cutouts as arrays, made again when something has changed."""
         sign = self.store.one("SELECT count(*), total(rev), total(hidden), max(made) FROM cuts")
         if self.ready is None or self.ready["sign"] != sign:
-            rows = self.store.q("SELECT c.pic, c.who, c.box, c.edges, c.neat - CASE WHEN c.who=99 THEN 0.15 ELSE 0.05 * (min(6, coalesce(l.n, 1)) - 1) END, c.perf, c.points, p.w, p.h FROM cuts c JOIN pics p ON p.id=c.pic LEFT JOIN looked l ON l.pic=c.pic WHERE c.hidden=0 ORDER BY c.pic, c.who")
+            rows = self.store.q("SELECT c.pic, c.who, c.box, c.edges, c.neat - CASE WHEN c.who=99 THEN 0.15 WHEN c.part IS NOT NULL THEN 0 ELSE 0.05 * (min(6, coalesce(l.n, 1)) - 1) END, c.perf, c.points, p.w, p.h, c.part FROM cuts c JOIN pics p ON p.id=c.pic LEFT JOIN looked l ON l.pic=c.pic WHERE c.hidden=0 ORDER BY c.pic, c.who")
             box, edge = [json.loads(r[2]) for r in rows], [json.loads(r[3]) for r in rows]
             self.ready = {"sign": sign, "pic": np.array([r[0] for r in rows], np.int64), "who": np.array([r[1] for r in rows], np.int64), "perf": np.array([r[5] or 0 for r in rows], np.int64),
                           "box": np.array(box, np.float64).reshape(-1, 4), "edges": np.array(edge, np.float64).reshape(-1, 4), "neat": np.array([r[4] or 0 for r in rows], np.float64),
-                          "size": np.array([(r[7], r[8]) for r in rows], np.float64).reshape(-1, 2), "whole": np.array([standing(json.loads(r[6]) if r[6] else None) for r in rows], bool)}
+                          "size": np.array([(r[7], r[8]) for r in rows], np.float64).reshape(-1, 2), "whole": np.array([standing(json.loads(r[6]) if r[6] else None) for r in rows], bool), "part": np.array([r[9] or "" for r in rows], str)}
         return self.ready
 
     @staticmethod
@@ -404,23 +551,27 @@ class Maker:
         pool = await asyncio.to_thread(self.sources.pool, row)
         if not pool["n"]:
             raise Empty("none", "no picture fits this choice")
-        part = "roi" in pool
-        base = self._base(pool, taken, got, q.get("again"))
+        exact = [str(x) for x in row.get("exact") or ()]
+        part = "roi" in pool and not exact
+        base = self._base(pool, taken, got, q)
         order = np.argsort(pool["id"], kind="stable")
         r = self._ready()
         at = order[np.minimum(np.searchsorted(pool["id"], r["pic"], sorter=order), len(order) - 1)] if len(r["pic"]) else np.zeros(0, int)
         in_pool = pool["id"][at] == r["pic"] if len(at) else np.zeros(0, bool)
         if row.get("perfs"):                              # somebody else may be in the picture as well
             in_pool &= np.isin(r["perf"], [0, *map(int, row["perfs"])])
+        # Parts that were cut out by hand have their own outline. They are for those who ask for this part, never a body as a whole.
+        own = np.isin(r["part"], exact or [x for x in row.get("parts") or () if x in PARTS]) & (r["part"] != "")
+        in_pool &= own if exact else own | (r["part"] == "")
         region = r["box"]
         if part and len(at):
             o = pool["roi"][at].astype(np.float64)
             m = 0.3 * np.stack([o[:, 2] - o[:, 0], o[:, 3] - o[:, 1]], 1)
-            region = np.stack([np.maximum(region[:, 0], o[:, 0] - m[:, 0]), np.maximum(region[:, 1], o[:, 1] - m[:, 1]), np.minimum(region[:, 2], o[:, 2] + m[:, 0]), np.minimum(region[:, 3], o[:, 3] + m[:, 1])], 1)
+            region = np.where(own[:, None], region, np.stack([np.maximum(region[:, 0], o[:, 0] - m[:, 0]), np.maximum(region[:, 1], o[:, 1] - m[:, 1]), np.minimum(region[:, 2], o[:, 2] + m[:, 0]), np.minimum(region[:, 3], o[:, 3] + m[:, 1])], 1))
             in_pool &= (region[:, 2] - region[:, 0] > 0.01) & (region[:, 3] - region[:, 1] > 0.01)
-        s = np.where(in_pool, self.suits(want, region, r["size"], r["edges"] if not part else r["edges"] * 0, r["neat"], r["whole"], W, H, rule) + (base[at] if len(at) else 0), -np.inf) if len(at) else np.zeros(0)
+        s = np.where(in_pool, self.suits(want, region, r["size"], r["edges"] * 0 if part or exact else r["edges"], r["neat"], r["whole"], W, H, rule) + 0.5 * own + (base[at] if len(at) else 0), -np.inf) if len(at) else np.zeros(0)
         good = np.isfinite(s)
-        new = q.get("cuts") != "ready" and rng.random() < (1.0 if good.sum() < 3 else 0.6 if good.sum() < 20 else 0.25)
+        new = not exact and q.get("cuts") != "ready" and rng.random() < (1.0 if good.sum() < 3 else 0.6 if good.sum() < 20 else 0.25)
         if new:
             g = await self._fresh(want, row, pool, base, part, W, H, rule, rng)
             if g:
@@ -437,10 +588,11 @@ class Maker:
                     c = self.cuts.get(pic, int(r["who"][i]))
                     if c:
                         self.cuts.mask(pic, c["who"])
-                        return await self._got(pic, [round(float(v), 5) for v in pool["roi"][at[i]]] if part else None, c, row, int(pool["perf"][at[i]]) if part else 0)
+                        box = part and not own[i]
+                        return await self._got(pic, [round(float(v), 5) for v in pool["roi"][at[i]]] if box else None, c, row, int(pool["perf"][at[i]]) if box else 0)
             except ValueError as exc:
                 log.info("cutout of picture %d is left out: %s", pic, exc)
-        if not new and q.get("cuts") != "ready":
+        if not new and not exact and q.get("cuts") != "ready":
             g = await self._fresh(want, row, pool, base, part, W, H, rule, rng)
             if g:
                 return g
@@ -469,6 +621,7 @@ class Maker:
             except Blocked:
                 continue
             roi = [round(float(v), 5) for v in pool["roi"][i]] if part else None
+            cuts = [c for c in cuts if not c["part"]]
             for c in [*cuts[:3], *(c for c in cuts[3:] if c["who"] == ALL)]:
                 if row.get("perfs") and c["perf"] and c["perf"] not in map(int, row["perfs"]):
                     continue

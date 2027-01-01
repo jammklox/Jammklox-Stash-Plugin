@@ -4,7 +4,7 @@
 #   sudo bash <stash config dir>/plugins/cwg/setup.sh
 #
 # Installs python3-venv if needed, creates the data folder /var/lib/cwg with the Python
-# packages and the models that find outlines (about 350 MB) and installs the systemd unit
+# packages and the models that find outlines (about 450 MB) and installs the systemd unit
 # cwg.service.
 #
 # Options:
@@ -12,8 +12,10 @@
 #   --user NAME            user the service runs as (default: owner of the plugin folder)
 #   --stash-config PATH    Stash's config.yml (default: <plugin folder>/../../config.yml)
 #   --stash-url URL        address of Stash as seen from this machine (default: found automatically)
-#   --uninstall            stop and remove the service (keeps /var/lib/cwg)
-#   --purge                like --uninstall and also delete /var/lib/cwg with all designs and cutouts
+#   --store DIR            folder for the large files (cutouts, films, small copies for mosaics), for example on
+#                          a hard drive. What is there already moves along. Later runs remember it.
+#   --uninstall            stop and remove the service (keeps /var/lib/cwg and the folder for the large files)
+#   --purge                like --uninstall and also delete /var/lib/cwg and the large files: all designs and cutouts
 set -euo pipefail
 
 PLUGIN_DIR=$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd)
@@ -23,6 +25,7 @@ PORT=9994
 SERVICE_USER=""
 STASH_CONFIG=""
 STASH_URL=""
+STORE=""
 MODE=install
 
 while [ $# -gt 0 ]; do
@@ -31,9 +34,10 @@ while [ $# -gt 0 ]; do
         --user) SERVICE_USER="$2"; shift 2 ;;
         --stash-config) STASH_CONFIG="$2"; shift 2 ;;
         --stash-url) STASH_URL="$2"; shift 2 ;;
+        --store) STORE="${2%/}"; STORE=${STORE:-/}; shift 2 ;;
         --uninstall) MODE=uninstall; shift ;;
         --purge) MODE=purge; shift ;;
-        -h|--help) sed -n '2,17p' "$0"; exit 0 ;;
+        -h|--help) sed -n '2,19p' "$0"; exit 0 ;;
         *) echo "unknown option: $1" >&2; exit 2 ;;
     esac
 done
@@ -44,12 +48,24 @@ die() { printf '\033[1;31m[cwg] %s\033[0m\n' "$*" >&2; exit 1; }
 [ "$(id -u)" -eq 0 ] || die "please run with sudo: sudo bash $0"
 command -v systemctl >/dev/null || die "systemd is required"
 
+# Where the large files are now. A drop-in of the user counts more than the unit.
+DROP=$(cat "$UNIT.d"/*.conf 2>/dev/null | sed -n 's/^Environment=CWG_STORE=//p' | tail -n 1 || true)
+WAS=${DROP:-$(sed -n 's/^Environment=CWG_STORE=//p' "$UNIT" 2>/dev/null | tail -n 1 || true)}
+
 if [ "$MODE" != install ]; then
     systemctl disable --now cwg.service 2>/dev/null || true
     rm -f "$UNIT"
     systemctl daemon-reload
-    if [ "$MODE" = purge ]; then rm -rf "$DATA"; say "deleted $DATA"; fi
+    if [ "$MODE" = purge ]; then
+        if [ -n "$WAS" ]; then
+            rm -rf "$WAS/cuts" "$WAS/films" "$WAS/tiles.db" "$WAS/tiles.db-wal" "$WAS/tiles.db-shm"
+            rmdir "$WAS" 2>/dev/null || true
+        fi
+        rm -rf "$DATA"
+        say "deleted $DATA${WAS:+ and the large files in $WAS}"
+    fi
     say "service removed. Pictures that you added to Stash stay there."
+    if [ "$MODE" = uninstall ] && [ -n "$WAS" ]; then say "The large files stay in $WAS. To use them again later: setup.sh --store $WAS"; fi
     exit 0
 fi
 
@@ -88,11 +104,20 @@ if [ -z "$STASH_URL" ]; then
     [ -n "$STASH_URL" ] || die "Stash does not answer on port ${P:-9999} - start Stash or pass --stash-url http://<address>:<port>"
 fi
 
+STORE=${STORE:-$WAS}
+case "$STORE" in
+    ""|/?*) ;;
+    *) die "--store needs a full path, for example /mnt/disk/cwg" ;;
+esac
+case "$STORE" in *[[:space:]\"\'\\%\$]*) die "--store: a path without spaces, quotes, % and \$ please" ;; esac
+[ -z "$DROP" ] || [ "$DROP" = "$STORE" ] || die "a file in $UNIT.d says CWG_STORE=$DROP - please change it there"
+
 say "plugin folder : $PLUGIN_DIR"
 say "runs as       : $SERVICE_USER"
 say "stash config  : $STASH_CONFIG"
 say "stash address : $STASH_URL"
 say "port          : $PORT"
+[ -z "$STORE" ] || say "large files   : $STORE"
 
 # ---------------------------------------------------------------- packages
 NEED=""
@@ -108,8 +133,23 @@ fi
 install -d -o "$SERVICE_USER" -g "$SERVICE_GROUP" -m 0750 "$DATA"
 FREE=$(df --output=avail -m "$DATA" | tail -n 1)
 [ "$FREE" -gt 3000 ] || say "note: only $FREE MB free for $DATA. 1,000 stored cutouts need about 30 MB."
+if [ -n "$STORE" ]; then
+    install -d -o "$SERVICE_USER" -g "$SERVICE_GROUP" -m 0750 "$STORE"
+    runuser -u "$SERVICE_USER" -- test -w "$STORE" -a -x "$STORE" || die "$SERVICE_USER may not write to $STORE"
+    FROM=${WAS:-$DATA}
+    if [ "$(readlink -f "$STORE")" != "$(readlink -f "$FROM")" ]; then
+        systemctl stop cwg.service 2>/dev/null || true
+        for x in cuts films tiles.db tiles.db-wal tiles.db-shm; do
+            if [ -e "$FROM/$x" ] && [ ! -L "$FROM/$x" ]; then
+                say "moving $FROM/$x to $STORE"
+                cp -a "$FROM/$x" "$STORE/"
+                rm -r "${FROM:?}/$x"
+            fi
+        done
+    fi
+fi
 say "installing Python packages and models - this can take a few minutes"
-runuser -u "$SERVICE_USER" -- env HOME="$DATA" CWG_DATA="$DATA" CWG_STASH_CONFIG="$STASH_CONFIG" \
+runuser -u "$SERVICE_USER" -- env HOME="$DATA" CWG_DATA="$DATA" CWG_STORE="$STORE" CWG_STASH_CONFIG="$STASH_CONFIG" \
     sh "$PLUGIN_DIR/service/run.sh" --prepare
 
 # --------------------------------------------------------------- systemd
@@ -127,6 +167,7 @@ cat > "$UNIT" <<EOF
 Description=CWG service for Stash, caption and wallpaper generator (port $PORT)
 After=network-online.target
 Wants=network-online.target
+${STORE:+RequiresMountsFor=$STORE}
 
 [Service]
 Type=simple
@@ -134,6 +175,7 @@ User=$SERVICE_USER
 Group=$SERVICE_GROUP
 SupplementaryGroups=$GROUPS_
 Environment=CWG_DATA=$DATA
+${STORE:+Environment=CWG_STORE=$STORE}
 Environment=CWG_PORT=$PORT
 Environment=CWG_STASH_CONFIG=$STASH_CONFIG
 Environment=CWG_STASH_URL=$STASH_URL
@@ -145,12 +187,12 @@ TimeoutStopSec=60
 Nice=5
 CPUWeight=40
 IOWeight=40
-# it may write into its own folder only
+# it may write into its own folders only
 NoNewPrivileges=yes
 PrivateTmp=yes
 ProtectSystem=strict
 ProtectHome=read-only
-ReadWritePaths=$DATA
+ReadWritePaths=$DATA $STORE
 
 [Install]
 WantedBy=multi-user.target

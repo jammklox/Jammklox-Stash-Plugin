@@ -28,6 +28,7 @@ from . import shapes as G
 from . import text as T
 
 LOOKS = ("none", "bw", "noir", "duo", "duo2", "poster", "sepia", "warm", "cool", "faded", "vivid", "film", "dream")
+COPY = "copy"                    # the look of another picture, its numbers are in the palette (tone, see mimic.py)
 BLENDS = ("normal", "multiply", "screen", "overlay", "soft")
 FX = ("none", "shadow", "outline", "neon", "long", "hollow")
 PLATES = ("none", "box", "lines", "band")
@@ -56,9 +57,19 @@ def percent(L, size, W, H):
 
 
 def pictures(recipe):
-    """The numbers of all source pictures."""
+    """The numbers of all source pictures. Without them there is no design. The tiles of a mosaic are not among them: see tiles()."""
     out = [L["pic"] for L in recipe["layers"] if L["t"] in ("photo", "cut")]
-    return list(dict.fromkeys(out + ([recipe["bg"]["pic"]] if recipe["bg"].get("kind") == "blur" else [])))
+    return list(dict.fromkeys(out + ([recipe["bg"]["pic"]] if recipe["bg"].get("kind") in ("blur", "mosaic") else [])))
+
+
+def tiles(recipe):
+    """The pictures a mosaic is made of. Each of them can be replaced by another one."""
+    return list(dict.fromkeys(abs(t) for t in recipe["bg"]["tiles"])) if recipe["bg"].get("kind") == "mosaic" else []
+
+
+def everybody(recipe):
+    """All pictures of which something can be seen in a design."""
+    return list(dict.fromkeys([*pictures(recipe), *tiles(recipe)]))
 
 
 def bodies(recipe):
@@ -72,7 +83,7 @@ def needs(recipe, W, H, size_of):
         if L["t"] in ("photo", "cut"):
             size = size_of(L["pic"])
             out[L["pic"]] = max(out.get(L["pic"], 0), min(max(size), math.ceil(max(size) * 100 / max(1e-6, percent(L, size, W, H)))))
-    if recipe["bg"].get("kind") == "blur":
+    if recipe["bg"].get("kind") in ("blur", "mosaic"):
         out[recipe["bg"]["pic"]] = max(out.get(recipe["bg"]["pic"], 0), 640)
     return out
 
@@ -137,9 +148,46 @@ def tone(im, look, pal, k=1.0):
         s = im.resize([max(1, v // 4) for v in im.size], Image.BOX).filter(ImageFilter.GaussianBlur(max(1, min(im.size) / 160))).resize(im.size, Image.BILINEAR)
         out = Image.blend(im, ImageChops.screen(im, s.point(_lut(lambda x: x * x * 0.8) * 3)), 0.75)
         out = _saturate(out, 1.08)
+    elif look == COPY and pal.get("tone"):
+        out = _like(im, pal["tone"])
     else:
         return im
     return out if k >= 1 else Image.blend(im, out, k)
+
+
+STEPS = (2, 10, 25, 50, 75, 90, 98)                       # how bright a picture is: so many percent of it are darker than ...
+
+
+def brightness(hist):
+    """A histogram of 256 numbers -> the brightness (0 to 1) at each of the STEPS."""
+    c = np.cumsum(np.asarray(hist, float))
+    return [float(np.searchsorted(c, c[-1] * s / 100)) / 255 for s in STEPS]
+
+
+def _like(im, t):
+    """Brightness, tint and strength of the colors as in another picture. t: {y: brightness at the STEPS, c: tints (blue, red) from dark to
+    bright, s: how far the colors are from that tint}"""
+    y, *color = im.convert("YCbCr").split()
+    have = brightness(y.histogram())
+    at, to = [0.0], [0.0]
+    for a, b in zip(have, t["y"]):                       # not all the way, and always rising
+        b = a + 0.75 * (b - a)
+        if a > at[-1] + 0.02:
+            at.append(a)
+            to.append(min(1.0, max(b, to[-1] + 0.01)))
+    if at[-1] < 0.985:
+        at.append(1.0)
+        to.append(max(to[-1], min(1.0, to[-1] + 0.9 * (1 - at[-2]))))
+    y = y.point(_lut(lambda x: np.interp(x, at, to)))
+    small = [np.asarray(c.resize((48, 48), Image.BOX), np.float32) / 255 - 128 / 255 for c in color]
+    mean, spread = [float(c.mean()) for c in small], math.sqrt(sum(float(c.var()) for c in small))
+    k = 0.0 if t["s"] < 0.012 else min(1.5, max(0.3, t["s"] / max(0.01, spread)))
+    for j, c in enumerate(color):
+        tint = [x[j] for x in t["c"]]
+        own = c.point([int(min(255, max(0, round(128 + k * (i - 128 - 0.7 * 255 * mean[j]))))) for i in range(256)])
+        run = y.point([int(min(255, max(0, round(128 + 255 * 0.9 * float(np.interp(i / 255, np.linspace(0, 1, len(tint)), tint)))))) for i in range(256)])
+        color[j] = ImageChops.add(own, run, 1, -128)
+    return Image.merge("YCbCr", (y, *color)).convert("RGB")
 
 
 # ------------------------------------------------------------------ small helpers
@@ -229,7 +277,7 @@ def block(L, fonts, W, H):
 
 class Painter:
     def __init__(self, recipe, W, H, pics, masks, fonts):
-        """pics: {picture: (image, real size)}; masks: {(picture, who): (mask, cutout)}"""
+        """pics: {picture: (image, real size)}, "tiles": {picture: image}; masks: {(picture, who): (mask, cutout)}"""
         self.r, self.W, self.H, self.m = recipe, W, H, min(W, H)
         self.pics, self.masks, self.fonts = pics, masks, fonts
         self.pal, self.c = recipe["palette"], None
@@ -262,6 +310,8 @@ class Painter:
             if b.get("tint"):
                 im = Image.blend(im, flat(self.color(b["tint"]), s), b.get("k", 0.3))
             a = np.asarray(im.resize((W, H), Image.BICUBIC), np.float32)
+        elif b.get("kind") == "mosaic":
+            return mosaic(b, self.pics[b["pic"]][0], self.pics["tiles"], W, H)
         else:
             lo, hi = (np.array(C.rgb(self.color(b.get(k), d)), np.float32) for k, d in (("a", "bg"), ("b", "bg2")))
             kind = b.get("kind") or "plain"
@@ -540,6 +590,45 @@ class Painter:
 
 def fade_rgb(im, k):
     return im.point([round(i * min(1.0, k)) for i in range(256)] * 3)
+
+
+def crop(w, h, a):
+    """The part of a picture (w x h) that fills a tile with the shape a (width by height). Rather the upper part: that is where faces are."""
+    cw = min(w, h * a)
+    ch = cw / a
+    return (w - cw) / 2, (h - ch) * 0.35, (w + cw) / 2, (h - ch) * 0.35 + ch
+
+
+def mosaic(b, target, tiles, W, H):
+    """One picture out of many: every tile is a whole small picture. tiles: {picture: a small copy of it}, a missing one becomes a plain tile.
+    b.mix: how far the colors of the tiles move towards the picture they form, 0 to 1."""
+    n, m, size = b["cols"], b["rows"], target.size
+    box = window({"w": 1, "h": 1, "fx": b.get("fx", 0.5), "fy": b.get("fy", 0.5), "zoom": b.get("zoom", 1)}, *size, W, H)
+    goal = np.asarray(target.resize((3 * n, 3 * m), Image.BOX if (box[2] - box[0]) > 3 * n else Image.BILINEAR, box), np.float32)
+    xs, ys = [round(i * W / n) for i in range(n + 1)], [round(i * H / m) for i in range(m + 1)]
+    out, done = Image.new("RGB", (W, H)), {}
+    for k, t in enumerate(b["tiles"]):
+        i, j = k % n, k // n
+        w, h = xs[i + 1] - xs[i], ys[j + 1] - ys[j]
+        if w < 1 or h < 1:
+            continue
+        p = done.get((t, w, h))
+        if p is None:
+            im = tiles.get(abs(t))
+            if im is None:
+                p = Image.new("RGB", (w, h), tuple(int(v) for v in goal[3 * j:3 * j + 3, 3 * i:3 * i + 3].mean((0, 1))))
+            else:
+                p = im.resize((w, h), Image.LANCZOS if min(w, h) > 24 else Image.BOX, crop(*im.size, W / n / (H / m)), 2.0)
+                p = p.transpose(Image.FLIP_LEFT_RIGHT) if t < 0 else p
+                done[(t, w, h)] = p
+        out.paste(p, (xs[i], ys[j]))
+    k = b.get("mix", 0.35)
+    if k <= 0:
+        return out
+    have = np.asarray(out.resize((3 * n, 3 * m), Image.BOX), np.float32)
+    a = np.asarray(out, np.float32)
+    more = np.stack([np.asarray(Image.fromarray(k * (goal - have)[:, :, c]).resize((W, H), Image.BICUBIC)) for c in range(3)], 2)
+    return Image.fromarray(np.clip(a + more, 0, 255).astype(np.uint8))
 
 
 def render(recipe, W, H, pics, masks, fonts):

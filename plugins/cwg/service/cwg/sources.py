@@ -40,6 +40,7 @@ class Sources:
         self.filters, self.tr = Filters(stash), N.TagReview(cfg.tag_review)
         self.rules, self.trouble = None, ""             # trouble: why nothing can be used at the moment
         self.version, self.lock = 0, threading.Lock()   # version: changes with every sync that changed something
+        self.hot = 0                                    # changes with Stash's o-counter
         self.pools, self.fresh = OrderedDict(), {}      # fresh: picture -> (until, allowed)
         self.state = {"state": "never", "at": store.get("synced") or 0, "done": 0, "total": 0, "error": ""}
         self.syncing, self.hide, self.gone = asyncio.Lock(), [], []
@@ -91,11 +92,12 @@ class Sources:
 
     # ------------------------------------------------------------------ sync
     async def sync(self, full=False):
+        """full: reads everything again. So does the first look, and the next one when somebody has taken away the date of the last ("since")."""
         async with self.syncing:
             st = self.state
             st.update(state="running", done=0, total=0, error="")
             try:
-                await self._sync(full)
+                await self._sync(full or not self.store.get("since"))
                 st.update(state="ok", at=time.time())
                 self.store.put("synced", st["at"])
             except Exception as exc:
@@ -147,6 +149,12 @@ class Sources:
                 for i in await self.stash.ids({"galleries_filter": {"tags": {"value": ids, "modifier": "INCLUDES", "depth": 0}}}):
                     shut.setdefault(i, why)
         out = await asyncio.to_thread(self._judge, shut)
+        hot = await self.stash.loved()
+        if hot != dict(store.q("SELECT pic, n FROM hot")):
+            with store:
+                store.x("DELETE FROM hot")
+                store.many("INSERT INTO hot VALUES (?, ?)", list(hot.items()))
+            self.hot += 1
         self.trouble = trouble
         # What check() has found stays out, but the reason may be gone by now, and the date of the picture does not tell.
         await self.allowed([r[0] for r in store.q("SELECT id FROM pics WHERE out LIKE '!%' ORDER BY random() LIMIT 2000")])
@@ -231,11 +239,18 @@ class Sources:
         if bad:
             raise Blocked("this picture may not be used" if len(bad) == 1 else "%d of these pictures may not be used" % len(bad))
 
-    async def allowed(self, ids):
+    async def allowed(self, ids, keep=FRESH):
+        """Which of these pictures may be used right now. keep: an answer from Stash counts for so many seconds."""
         ids, now = {int(i) for i in ids}, time.monotonic()
         if not ids or self.rules is None or self.trouble:
             return set()
-        ask = [i for i in ids if self.fresh.get(i, (0, 0))[0] <= now]
+        out, ask = {}, []
+        for i in ids:                                               # a sync may empty this memory at any moment
+            until, ok = self.fresh.get(i, (float("-inf"), False))          # not 0: that is only minutes ago when the machine has just started
+            if until + keep - FRESH > now:
+                out[i] = ok
+            else:
+                ask.append(i)
         if ask and now - self.read > FRESH:                         # has somebody become private since the last sync?
             private, trouble = await self._private()
             if trouble:
@@ -272,7 +287,8 @@ class Sources:
                 if why and self.on_out:
                     await self.on_out([i])
                 self.fresh[i] = (now + FRESH, not why)
-        return {i for i in ids if self.fresh[i][1]}
+                out[i] = not why
+        return {i for i, ok in out.items() if ok}
 
     def usable(self, ids):
         """The quick answer from the index, for lists."""
@@ -282,7 +298,7 @@ class Sources:
 
     # ------------------------------------------------------------------ finding
     def _where(self, q):
-        """SQL for a request. q: perfs, tags, tags_all, tags_not, poses, via, rating, alone, orient, parts, covered, cut."""
+        """SQL for a request. q: perfs, tags, tags_all, tags_not, poses, via, rating, alone, orient, parts, covered, cut, exact, pics."""
         w, a = ["p.out IS NULL"], []
 
         def some(sql, ids):
@@ -297,6 +313,10 @@ class Sources:
             some("p.id IN (SELECT pic FROM pic_tags WHERE tag IN (%s))", ints("tags"))
         if ints("tags_not"):
             some("p.id NOT IN (SELECT pic FROM pic_tags WHERE tag IN (%s))", ints("tags_not"))
+        if ints("pics"):
+            some("p.id IN (%s)", ints("pics"))
+        if q.get("exact"):
+            some("p.id IN (SELECT pic FROM cuts WHERE hidden=0 AND part IN (%s))", [str(x) for x in q["exact"]])
         if q.get("via"):
             some("p.id IN (SELECT pic FROM pic_via WHERE filter IN (%s))", [str(x) for x in q["via"]])
         if q.get("poses"):
@@ -317,8 +337,8 @@ class Sources:
         return " AND ".join(w), a
 
     def pool(self, q):
-        """Everything that fits a request, as arrays: id, w, h, rating, phash, used, at (last use), perf; with q.parts also part and roi
-        (x0, y0, x1, y1 in parts of the picture) per picture and part."""
+        """Everything that fits a request, as arrays: id, w, h, rating, phash, perf; with q.parts one row per picture and part, and roi: where it
+        is (x0, y0, x1, y1 in parts of the picture). q.exact: parts that were cut out by hand, roi is the box of that cutout and who its number."""
         key = json.dumps(q, sort_keys=True)
         with self.lock:
             hit = self.pools.get(key)
@@ -331,7 +351,12 @@ class Sources:
         cols = "p.id, p.w, p.h, p.rating, p.phash"
         parts, perfs, more = [x for x in q.get("parts") or () if x in N.PARTS], [int(x) for x in q.get("perfs") or ()], ""
         among = " AND %s.perf IN (" + ",".join("?" * len(perfs)) + ")" if perfs else ""
-        if parts:
+        exact = [str(x) for x in q.get("exact") or ()]
+        if exact:
+            parts = []
+            rows = self.store.q("SELECT %s, c.perf, c.part, c.box, c.who FROM cuts c JOIN pics p ON p.id=c.pic WHERE c.hidden=0 AND c.part IN (%s)%s AND %s" % (
+                cols, ",".join("?" * len(exact)), " AND c.perf IN (0, " + ",".join("?" * len(perfs)) + ")" if perfs else "", where), [*exact, *perfs, *args])
+        elif parts:
             if perfs:
                 more += among % "b"
             if q.get("covered") in (0, 1):
@@ -341,14 +366,16 @@ class Sources:
         else:
             rows = self.store.q("SELECT %s, coalesce((SELECT x.perf FROM pic_perfs x WHERE x.pic=p.id%s LIMIT 1), 0) FROM pics p WHERE %s" % (cols, among and among % "x", where), [*perfs, *args])
         out = {"v": self.version, "n": len(rows)}
-        col = list(zip(*rows)) if rows else [[]] * (9 if parts else 6)
+        col = list(zip(*rows)) if rows else [[]] * 9
         for i, k in enumerate(("id", "w", "h", "rating")):
             out[k] = np.array(col[i], np.int64)
         out["phash"] = np.array([int(x, 16) if x else 0 for x in col[4]], np.uint64)
-        out["perf"] = np.array(col[5], np.int64)
+        out["perf"] = np.array([x or 0 for x in col[5]], np.int64)
         if parts:
-            out["part"] = list(col[6])
             out["roi"] = np.array([union(json.loads(b)) for b in col[7]], np.float32).reshape(-1, 4)
+        elif exact:
+            out["roi"] = np.array([json.loads(b) for b in col[7]], np.float32).reshape(-1, 4)
+            out["who"] = np.array(col[8], np.int64)
         with self.lock:
             self.pools[key] = out
             while len(self.pools) > 24:
@@ -410,6 +437,10 @@ class Sources:
         rows = self.store.q("SELECT t.id, t.name, count(*) c FROM tags t JOIN pic_tags x ON x.tag=t.id JOIN pics p ON p.id=x.pic AND p.out IS NULL WHERE t.id IN (SELECT id FROM tags WHERE out IS NULL AND instr(low(name), ?)) "
                             "GROUP BY t.id ORDER BY instr(low(t.name), ?)=1 DESC, c DESC LIMIT ? OFFSET ?", (low(text), low(text), n, skip))
         return [{"id": i, "name": nm, "n": c} for i, nm, c in rows]
+
+    def exact(self):
+        """Parts that were cut out by hand: {name: how many}"""
+        return dict(self.store.q("SELECT c.part, count(*) FROM cuts c JOIN pics p ON p.id=c.pic WHERE c.hidden=0 AND c.part IS NOT NULL AND p.out IS NULL GROUP BY 1 ORDER BY 2 DESC"))
 
     def counts(self):
         """For the page: how many may be used, how many not and why."""

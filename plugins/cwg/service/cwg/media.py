@@ -97,6 +97,16 @@ class Media:
             raise NoPicture("Stash has no file for picture %d" % pic)
         return await asyncio.to_thread(decode, io.BytesIO(data), need)
 
+    async def same(self, pic, need):
+        """Always exactly the same pixels, whatever the memory holds: for choices that have to come out the same another time."""
+        return (await self._read(pic, need))[0]
+
+    async def once(self, pic, short):
+        """A copy with about this short side for a single use, past the memory."""
+        im = self._kept(pic, 0) or await self._read(pic, 2 * short)
+        k = short / min(im[0].size)
+        return await asyncio.to_thread(im[0].resize, [max(1, round(v * k)) for v in im[0].size], Image.LANCZOS, None, 3.0) if k < 1 else im[0]
+
     async def small(self, pic, side):
         """A copy with this long side at most."""
         im, _ = await self.open(pic, side)

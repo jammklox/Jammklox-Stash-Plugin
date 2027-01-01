@@ -9,19 +9,25 @@ import os
 import random
 import time
 
-from . import colors, layouts, models
+from . import colors, daily, layouts, models, motion, writer
 from . import recipe as P
 from . import render as R
 from . import shapes as G
 from .captions import Captions
 from .cuts import Cuts
+from .films import Films
 from .gallery import Gallery, encode
+from .jobs import Jobs
 from .maker import EDITS, Maker
 from .media import Media
+from .mimic import Manners
+from .mosaic import SHAPES as TILES
+from .mosaic import Tiles
 from .neighbors import PARTS, POSES
 from .sources import GENDERS, Sources
 from .stash import Stash, StashError
 from .store import Store
+from .taste import Taste
 from .text import Fonts
 
 log = logging.getLogger("cwg")
@@ -35,6 +41,10 @@ DEFAULTS = {
     "you": "",                           # what {you} stands for in captions
     "sizes": [],                         # the user's own formats: [[name, w, h]]
     "presets": [],                       # named choices of the page "Create": [[name, choices]]
+    "credit": False,                     # a small line with the performers' names on every new design
+    "taste": {"votes": True, "stash": True, "tags": [], "k": 1.0},             # what taste.py learns from, and how much it counts
+    "writer": {"on": False, "kind": "ollama", "url": "http://127.0.0.1:11434", "model": "", "via": "direct"},      # the language model for captions
+    "daily": {"on": False, "token": "", "screens": []},                        # the wallpaper of the day
 }
 EVERY = 900                              # seconds between two looks at Stash
 
@@ -44,13 +54,21 @@ class Service:
         self.cfg, self.store = cfg, Store(cfg.db_path)
         self.settings = {k: json.loads(json.dumps(v)) for k, v in DEFAULTS.items()}
         self.settings.update({k: v for k, v in (self.store.get("settings") or {}).items() if k in DEFAULTS})
+        if cfg.store_dir != cfg.data_dir and self.settings["cut_gb"] == DEFAULTS["cut_gb"] and not self.store.get("own_limit"):
+            self.settings["cut_gb"] = 100                 # on a disk of its own there is room, unless the user has chosen the limit
         self.stash = stash or Stash(cfg)
         self.sources = Sources(cfg, self.store, self.stash, self.settings)
         self.media = Media(self.stash, self.store)
         self.cuts = Cuts(cfg, self.store, self.sources, self.media, self.settings)
         self.captions, self.fonts = Captions(self.store), Fonts(os.path.join(cfg.data_dir, "fonts"))
-        self.maker = Maker(self.store, self.sources, self.media, self.cuts, self.captions, self.fonts, self.settings)
-        self.gallery = Gallery(cfg, self.store, self.stash, self.sources, self.media, self.cuts, self.fonts, self.settings)
+        self.taste, self.manners, self.jobs = Taste(self.store, self.settings), Manners(self.store), Jobs()
+        self.tiles = Tiles(cfg.tile_path, self.stash, self.sources, self.media)
+        self.maker = Maker(self.store, self.sources, self.media, self.cuts, self.captions, self.fonts, self.settings, self.taste, self.manners.get)
+        self.gallery = Gallery(cfg, self.store, self.stash, self.sources, self.media, self.cuts, self.fonts, self.settings, self.tiles)
+        self.films = Films(cfg, self.store, self.sources, self.cuts, self.fonts, self.gallery, self.jobs, self.settings)
+        self.writer = writer.Writer(self.store, self.stash, self.captions, self.jobs, self.settings)
+        self.daily = daily.Daily(self.store, self.sources, self.maker, self.gallery, self.settings)
+        self.learning, self.learned = None, None          # the task that learns the taste, and what it has seen
         self.drafts, self.count = collections.OrderedDict(), itertools.count(int(time.time()) % 10 ** 6 * 1000)      # suggestions: number -> recipe
         self.pictures, self.room = collections.OrderedDict(), 0                                                      # small finished previews
         self.seen, self.loop, self.wake = time.monotonic(), None, asyncio.Event()
@@ -64,10 +82,12 @@ class Service:
         self.loop = asyncio.create_task(self._loop())
 
     async def stop(self):
-        if self.loop:
-            self.loop.cancel()
+        for t in (self.loop, self.learning):
+            if t:
+                t.cancel()
         for t in self.gallery.jobs.values():
             t.cancel()
+        await self.jobs.end()
         await self.cuts.halt()
         await self.cuts.stop()
         if hasattr(self.stash, "close"):
@@ -76,11 +96,9 @@ class Service:
 
     # ------------------------------------------------------------------ in the background
     async def _loop(self):
-        full = not self.store.get("since")
         while True:
             try:
-                await self.sources.sync(full)
-                full = False
+                await self.sources.sync()
                 wait = min(EVERY, 300) if self.sources.trouble else EVERY
             except StashError as exc:                     # Stash is not there yet: soon again
                 log.warning("no look at Stash: %s", exc)
@@ -117,10 +135,34 @@ class Service:
             self.tonight = time.monotonic() + 3600       # finished early: look for new pictures once an hour
             self.cuts.begin(self.night_people(), lambda: not inside(time.localtime().tm_hour, n["from"], n["to"]))
         await asyncio.to_thread(self.cuts.trim)
+        self.learn()
+        await self.daily.prepare()
         if time.monotonic() - self.seen > 600 and not night:
             self.media.forget(list(self.media.kept))
+            self.cuts.kept.clear()
             self.pictures.clear()
             self.room = 0
+
+    def learn(self, after=0.0):
+        """Learns the taste again if something has changed. after: so many seconds later, in case more clicks follow."""
+        now = self.sources.version, self.sources.hot
+        if self.sources.rules is None or not self.taste.stale and self.learned == now or self.learning and not self.learning.done():
+            return
+
+        async def go():
+            await asyncio.sleep(after)
+            while self.taste.stale or self.learned != (self.sources.version, self.sources.hot):
+                self.learned = self.sources.version, self.sources.hot
+                try:
+                    await asyncio.to_thread(self.taste.learn, self.cfg.db_path, self.sources.version)
+                except Exception:  # noqa: BLE001  - everything else works without it
+                    log.exception("learning the taste failed")
+                    return
+        self.learning = asyncio.create_task(go())
+
+    def vote(self, r, what):
+        self.taste.vote(r, what)
+        self.learn(1.5)
 
     def night_people(self):
         n = self.settings["night"]
@@ -132,6 +174,9 @@ class Service:
         ids = set(ids)
         self.media.forget(ids)
         await asyncio.to_thread(self.cuts.drop, ids)
+        self.tiles.drop(ids)
+        self.films.drop(ids)
+        self.daily.drop(ids)
         for k in [k for k, v in self.pictures.items() if v[1] & ids]:
             self.room -= len(self.pictures.pop(k)[0])
         for d in [d for d, r in self.drafts.items() if ids & set(R.pictures(r))]:
@@ -156,14 +201,22 @@ class Service:
                 v = str(v or "").strip()[:200]
                 if k == "link" and v and not v.startswith(("http://", "https://")):
                     raise ValueError("the address has to start with http")
-            elif k == "add_people":
+            elif k in ("add_people", "credit"):
                 v = bool(v)
+            elif k == "taste":
+                v = {"votes": bool(v.get("votes")), "stash": bool(v.get("stash")), "tags": [int(x) for x in v.get("tags") or ()][:100], "k": max(0.0, min(2.0, float(v.get("k", 1))))}
+                self.taste.stale = True
+            elif k == "writer":
+                v = {"on": bool(v.get("on")), "kind": v.get("kind") if v.get("kind") in writer.KINDS else "ollama", "url": writer.checked(v.get("url") or DEFAULTS["writer"]["url"]), "model": str(v.get("model") or "").strip()[:120], "via": "stash" if v.get("via") == "stash" else "direct"}
+            elif k == "daily":
+                v = daily.checked(v, s["daily"])
             elif k == "format":
                 v = v if v in ("jpeg", "png", "webp") else "jpeg"
             elif k == "quality":
                 v = max(60, min(100, int(v)))
             elif k == "cut_gb":
                 v = max(0.1, min(500.0, float(v)))
+                self.store.put("own_limit", True)
             elif k == "threads":
                 v = max(1, min(32, int(v)))
             elif k == "night":
@@ -174,21 +227,26 @@ class Service:
                 v = [[str(x[0]).strip()[:60] or "?", dict(x[1])] for x in v][:100]
                 if len(json.dumps(v)) > 400_000:
                     raise ValueError("too much")
-            s[k] = v
+            was, s[k] = s[k], v
+            if k == "daily":
+                self.daily.changed(was)
         self.store.put("settings", s)
+        if "taste" in new:
+            self.learn()
         return any(k in new for k in ("filters", "leave_out", "hide", "folder", "tag")) and json.dumps(s, sort_keys=True) != old
 
     def state(self):
         s = self.sources
         return {"settings": self.settings, "sync": s.state, "trouble": s.trouble, "counts": s.counts(), "hide": s.hide, "gone": s.gone, "cuts": dict(self.cuts.size(), speed=self.cuts.speed), "night": self.cuts.night,
                 "working": bool(self.cuts.task and not self.cuts.task.done()), "models": models.there(self.cfg.model_dir), "beta_safe": os.path.exists(self.cfg.beta_safe_db), "tag_review": s.tr.there(),
-                "designs": self.store.one("SELECT count(*) FROM designs")[0]}
+                "designs": self.store.one("SELECT count(*) FROM designs")[0], "exact": s.exact(), "ideas": self.store.one("SELECT count(*) FROM ideas")[0], "jobs": [j for j in self.jobs.table() if j["state"] in ("waiting", "running")],
+                "tiles": self.tiles.size(), "films": self.store.one("SELECT count(*), total(bytes) FROM films WHERE bytes IS NOT NULL"), "elsewhere": self.cfg.store_dir if self.cfg.store_dir != self.cfg.data_dir else ""}
 
     def lists(self):
         """Everything the page offers to choose from."""
         return {"layouts": layouts.facts(), "schemes": {k: colors.palette(k, random.Random(1)) for k in colors.SCHEMES}, "auto": list(colors.AUTO), "patterns": [*G.PATTERNS, "words"], "looks": list(R.LOOKS),
                 "shapes": list(G.SHAPES), "blends": list(R.BLENDS), "fx": list(R.FX), "plates": list(R.PLATES), "edits": list(EDITS), "fonts": self.fonts.table(), "bad_fonts": self.fonts.bad, "parts": list(PARTS), "poses": list(POSES), "genders": list(GENDERS),
-                "cats": self.captions.cats(), "fontdir": os.path.join(self.cfg.data_dir, "fonts")}
+                "cats": self.captions.cats(), "fontdir": os.path.join(self.cfg.data_dir, "fonts"), "manners": self.manners.table(), "ways": list(motion.WAYS), "tiles": list(TILES), "lengths": list(writer.LENGTHS), "changes": list(writer.CHANGES), "every": list(daily.EVERY)}
 
     # ------------------------------------------------------------------ suggestions
     def keep(self, r):
@@ -200,16 +258,20 @@ class Service:
 
     async def small(self, key, r, side, kind="jpeg"):
         """A finished preview, kept for a while. key: number of the draft or design and its version."""
-        key, ids = (key, side, self.cuts.revs(R.bodies(r))), R.pictures(r)
-        hit = self.pictures.get(key)
-        if hit:
-            await self.sources.check(ids)
-            self.pictures.move_to_end(key)
-            return hit[0]
+        key = key, side, self.cuts.revs(R.bodies(r))
+        if key in self.pictures:
+            await self.sources.check(R.pictures(r))
+            await self.sources.allowed(R.tiles(r), 600)   # a tile that has become private takes the finished picture with it: see out()
+            hit = self.pictures.get(key)
+            if hit:
+                self.pictures.move_to_end(key)
+                return hit[0]
         k = min(1.0, side / max(r["w"], r["h"]))
         im = await self.gallery.draw(r, max(16, round(r["w"] * k)), max(16, round(r["h"] * k)))
         data = await asyncio.to_thread(encode, im, kind, 86)
-        self.pictures[key] = (data, frozenset(ids))
+        if key in self.pictures:                          # asked for twice at the same time
+            return data
+        self.pictures[key] = (data, frozenset(R.everybody(r)))
         self.room += len(data)
         while self.room > 80_000_000:
             self.room -= len(self.pictures.popitem(last=False)[1][0])

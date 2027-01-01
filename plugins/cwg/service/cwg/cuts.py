@@ -20,6 +20,8 @@ from . import masks as K
 from . import models, pipe
 from .config import SERVICE_DIR
 from .media import NoPicture
+from .neighbors import PARTS
+from .rules import text_reason
 from .sources import Blocked, overlap
 
 log = logging.getLogger("cwg")
@@ -107,7 +109,7 @@ class Cuts:
             fh.write(data)
         os.replace(path + ".part", path)
 
-    def _row(self, pic, who, a, points=None, perf=0, own=0, data=b"", others=()):
+    def _row(self, pic, who, a, points=None, perf=0, own=0, data=b"", others=(), part=None):
         """Notes about one mask in the database. Returns False (and stores nothing) if there is nothing in it."""
         b = K.bounds(a, 0.3)
         if b is None or float(a.mean()) < 0.0005:
@@ -117,10 +119,10 @@ class Cuts:
         side = [float((a[y0:y1, 0] > 0.5).mean()) if x0 <= 1 else 0.0, float((a[0, x0:x1] > 0.5).mean()) if y0 <= 1 else 0.0,
                 float((a[y0:y1, -1] > 0.5).mean()) if x1 >= w - 1 else 0.0, float((a[-1, x0:x1] > 0.5).mean()) if y1 >= h - 1 else 0.0]
         now = time.time()
-        old = self.store.one("SELECT rev, points, perf FROM cuts WHERE pic=? AND who=?", (pic, who))
-        self.store.x("INSERT OR REPLACE INTO cuts (pic, who, box, points, area, edges, neat, perf, made, used, bytes, own, rev, hidden) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,0)",
+        old = self.store.one("SELECT rev, points, perf, part FROM cuts WHERE pic=? AND who=?", (pic, who))
+        self.store.x("INSERT OR REPLACE INTO cuts (pic, who, box, points, area, edges, neat, perf, made, used, bytes, own, rev, hidden, part) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,0,?)",
                      (pic, who, json.dumps(b), json.dumps(points) if points is not None else old[1] if old else None, round(float(a.mean()), 5), json.dumps([round(v, 3) for v in side]), 1.0 if own else round(K.neat(a) * (1 - min(0.9, 1.5 * K.touching(a, others))), 3),
-                      perf or (old[2] if old else 0), now, now, len(data), own, old[0] + 1 if old else 1))
+                      perf or (old[2] if old else 0), now, now, len(data), own, old[0] + 1 if old else 1, part or (old[3] if old and part is None else None)))
         return True
 
     # ------------------------------------------------------------------ making
@@ -184,8 +186,8 @@ class Cuts:
     # ------------------------------------------------------------------ reading
     def list(self, pics, hidden=0):
         out = {}
-        for r in self.store.within("SELECT pic, who, box, points, area, edges, perf, own, rev, neat FROM cuts WHERE hidden<=" + str(hidden) + " AND pic IN (%s) ORDER BY who=99, area DESC", pics):
-            out.setdefault(r[0], []).append({"pic": r[0], "who": r[1], "box": json.loads(r[2]), "points": json.loads(r[3]) if r[3] else None, "area": r[4], "edges": json.loads(r[5]), "perf": r[6], "own": bool(r[7]), "rev": r[8], "neat": r[9]})
+        for r in self.store.within("SELECT pic, who, box, points, area, edges, perf, own, rev, neat, part FROM cuts WHERE hidden<=" + str(hidden) + " AND pic IN (%s) ORDER BY who=99, area DESC", pics):
+            out.setdefault(r[0], []).append({"pic": r[0], "who": r[1], "box": json.loads(r[2]), "points": json.loads(r[3]) if r[3] else None, "area": r[4], "edges": json.loads(r[5]), "perf": r[6], "own": bool(r[7]), "rev": r[8], "neat": r[9], "part": r[10]})
         return out
 
     def get(self, pic, who):
@@ -221,8 +223,8 @@ class Cuts:
         self.store.many("UPDATE cuts SET used=? WHERE pic=? AND who=?", [(time.time(), p, w) for p, w in pairs])
 
     def browse(self, q, n=60, skip=0):
-        """Stored cutouts for the page: q.perfs, q.own, q.full (nothing cut off by the picture's border), q.rough (also those that the
-        generator does not use because they do not look clean)."""
+        """Stored cutouts for the page: q.perfs, q.own, q.parts (parts cut out by hand), q.full (nothing cut off by the picture's border),
+        q.rough (also those that the generator does not use because they do not look clean)."""
         w, a = ["c.hidden=0", "p.out IS NULL"], []
         if q.get("perfs"):
             w.append("c.perf IN (%s)" % ",".join("?" * len(q["perfs"])))
@@ -231,6 +233,9 @@ class Cuts:
             w.append("c.neat>=%s" % K.CLEAN)
         if q.get("own"):
             w.append("c.own=1")
+        if q.get("parts"):
+            w.append("c.part IN (%s)" % ",".join("?" * len(q["parts"])))
+            a += [str(x) for x in q["parts"]]
         if q.get("full"):
             w.append("c.edges='[0.0, 0.0, 0.0, 0.0]'")
         if self.sources.trouble or self.sources.rules is None:
@@ -248,8 +253,9 @@ class Cuts:
         _, files = await self._ask({"do": "click", "key": pic, "points": points, "box": box}, im)
         return files[0]
 
-    async def save(self, pic, who, data, perf=0):
-        """A mask from the page (PNG): a corrected one, or a new one (who = None). Returns its number."""
+    async def save(self, pic, who, data, perf=0, part=None):
+        """A mask from the page (PNG): a corrected one, or a new one (who = None). part: which part of the body it is, "" = somebody as a
+        whole, None = as before. Returns its number."""
         await self.sources.check([pic])
         im = await self.media.small(pic, K.WORK)
         try:
@@ -268,10 +274,46 @@ class Cuts:
         first, now = self.file(pic, who, True), self.file(pic, who)
         if who < OWN and not os.path.exists(first) and os.path.exists(now):
             self._write(first, open(now, "rb").read())                                  # to go back to what was found automatically
-        if not self._row(pic, who, np.asarray(m, np.float32) / 255, perf=perf, own=1, data=out.getvalue()):
+        if not self._row(pic, who, np.asarray(m, np.float32) / 255, perf=perf, own=1, data=out.getvalue(), part=self.named(part)):
             raise ValueError("there is nothing in this mask")
+        self.sources.pools.clear()
         self._write(now, out.getvalue())
         return who
+
+    @staticmethod
+    def named(part):
+        """The name of a part as it is stored."""
+        if part is None:
+            return None
+        part = " ".join(str(part).lower().split())[:30]
+        if text_reason(part):
+            raise ValueError("this name is not possible")
+        return part
+
+    def name(self, pic, who, part):
+        self.store.x("UPDATE cuts SET part=?, rev=rev+1 WHERE pic=? AND who=?", (self.named(part) or None, pic, who))
+        self.sources.pools.clear()
+
+    def collect(self, part, q, skip=(), n=6):
+        """The next pictures from which this part can be cut out: [{pic, box, perf}]. Well rated and big ones first, one that has it already never.
+        box: where Beta Safe has seen it; for a part it does not know, None."""
+        known = part in PARTS
+        pool = self.sources.pool(dict({k: v for k, v in q.items() if k not in ("parts", "exact")}, **({"parts": [part]} if known else {})))
+        ids = pool["id"]
+        if not len(ids):
+            return []
+        done = {r[0] for r in self.store.q("SELECT pic FROM cuts WHERE part=?", (part,))} | {int(i) for i in skip}
+        high = (pool["roi"][:, 3] - pool["roi"][:, 1]) * pool["h"] if known else np.minimum(pool["w"], pool["h"])
+        s = np.log2(np.maximum(1, high)) + pool["rating"] / 40 - 99 * np.isin(ids, np.fromiter(done, np.int64))
+        out, seen = [], set()
+        for i in np.argsort(-s, kind="stable")[:20 * n]:
+            pic = int(ids[i])
+            if s[i] < 0 or len(out) == n:
+                break
+            if pic not in seen:
+                seen.add(pic)
+                out.append({"pic": pic, "box": [round(float(v), 4) for v in pool["roi"][i]] if known else None, "perf": int(pool["perf"][i])})
+        return out
 
     def back(self, pic, who):
         """The automatic cutout again."""

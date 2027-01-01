@@ -1,4 +1,5 @@
 aiohttp>=3.11,<4
+av>=14,<20
 fonttools>=4.55,<5
 numpy>=2.1,<3
 onnxruntime>=1.20,<2

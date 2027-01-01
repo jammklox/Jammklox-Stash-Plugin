@@ -57,10 +57,12 @@ class Config:
         # What the other two plugins of this list already know. Only ever read.
         self.beta_safe_db = env.get("CWG_BETA_SAFE_DB") or "/var/lib/beta-safe/beta-safe.db"
         self.tag_review = env.get("CWG_TAG_REVIEW") or "/var/lib/tag-review"
+        self.store_dir = env.get("CWG_STORE") or self.data_dir          # large files: may be on another disk (setup.sh --store)
         self.model_dir = os.path.join(self.data_dir, "models")
-        self.cut_dir = os.path.join(self.data_dir, "cuts")
+        self.cut_dir, self.film_dir = os.path.join(self.store_dir, "cuts"), os.path.join(self.store_dir, "films")
+        self.tile_path = os.path.join(self.store_dir, "tiles.db")
         self.db_path = os.path.join(self.data_dir, "cwg.db")
-        for d in (self.model_dir, self.cut_dir):
+        for d in (self.model_dir, self.cut_dir, self.film_dir):
             os.makedirs(d, exist_ok=True)
 
     @staticmethod

@@ -29,6 +29,7 @@ CREATE TABLE IF NOT EXISTS poses (pic INTEGER PRIMARY KEY, bits INTEGER NOT NULL
 CREATE TABLE IF NOT EXISTS cuts (             -- one mask per person and picture; the file is <pic>_<who>.png
     pic INTEGER, who INTEGER, box TEXT, points TEXT, area REAL, edges TEXT, neat REAL,
     perf INTEGER, made REAL, used REAL, bytes INTEGER, own INTEGER NOT NULL DEFAULT 0, rev INTEGER NOT NULL DEFAULT 1, hidden INTEGER NOT NULL DEFAULT 0,
+    part TEXT,                                -- cut out by hand: which part of the body it is, NULL = somebody as a whole
     PRIMARY KEY (pic, who)
 ) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS looked (pic INTEGER PRIMARY KEY, n INTEGER, at REAL, err TEXT);            -- cutouts were tried: how many people
@@ -45,8 +46,24 @@ CREATE TABLE IF NOT EXISTS design_pics (design INTEGER, pic INTEGER, PRIMARY KEY
 CREATE INDEX IF NOT EXISTS design_pics_p ON design_pics (pic);
 CREATE TABLE IF NOT EXISTS uses (pic INTEGER PRIMARY KEY, n INTEGER NOT NULL DEFAULT 0, at REAL);      -- so that the same pictures do not come again and again
 CREATE TABLE IF NOT EXISTS mine (image INTEGER PRIMARY KEY, design INTEGER);                          -- pictures in Stash that CWG has made: never a source
+CREATE TABLE IF NOT EXISTS hot (pic INTEGER PRIMARY KEY, n INTEGER NOT NULL);                          -- Stash's o-counter, only those above 0
+CREATE TABLE IF NOT EXISTS votes (            -- hearts and thumbs: what taste.py learns from
+    id INTEGER PRIMARY KEY, at REAL, sign TEXT, up REAL, pics TEXT, facts TEXT
+);
+CREATE INDEX IF NOT EXISTS votes_s ON votes (sign);
+CREATE TABLE IF NOT EXISTS series (           -- designs that belong together, in an order. kind: set or story; play: how it is shown
+    id INTEGER PRIMARY KEY, title TEXT, kind TEXT NOT NULL, play TEXT NOT NULL DEFAULT '{}', made REAL NOT NULL, changed REAL NOT NULL
+);
+CREATE TABLE IF NOT EXISTS series_designs (series INTEGER, pos INTEGER, design INTEGER, PRIMARY KEY (series, design)) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS days (screen TEXT, slot TEXT, recipe TEXT NOT NULL, at REAL, PRIMARY KEY (screen, slot)) WITHOUT ROWID;      -- wallpapers of the day
+CREATE TABLE IF NOT EXISTS ideas (id INTEGER PRIMARY KEY, text TEXT NOT NULL, cat TEXT NOT NULL, tags TEXT NOT NULL DEFAULT '', at REAL);      -- written by the language model, wait for a yes or no
+CREATE TABLE IF NOT EXISTS manners (id INTEGER PRIMARY KEY, name TEXT NOT NULL, style TEXT NOT NULL, made REAL);                         -- styles copied from pictures: numbers only
+CREATE TABLE IF NOT EXISTS films (            -- animations and stories: the file is films/<id>.mp4. bytes: NULL until it is finished
+    id INTEGER PRIMARY KEY, title TEXT, kind TEXT NOT NULL, pics TEXT NOT NULL, w INTEGER, h INTEGER, seconds REAL, bytes INTEGER, made REAL
+);
 CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT);
 """
+LATER = {"cuts": {"part": "TEXT"}}        # columns that came with a later version: {table: {name: type}}
 
 
 def low(text):
@@ -65,6 +82,11 @@ class Store:
         self.db.create_function("low", 1, low, deterministic=True)
         with self.lock:
             self.db.executescript(SCHEMA)
+            for table, more in LATER.items():
+                have = {r[1] for r in self.db.execute("PRAGMA table_info(%s)" % table)}
+                for name, kind in more.items():
+                    if name not in have:
+                        self.db.execute("ALTER TABLE %s ADD COLUMN %s %s" % (table, name, kind))
 
     def q(self, sql, args=()):
         with self.lock:

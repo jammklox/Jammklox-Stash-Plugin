@@ -1,4 +1,4 @@
-/* CWG - tab "Texts": the caption collection, its categories, import and export. */
+/* CWG - tab "Texts": the caption collection, its categories, import and export, and ideas from a language model at home. */
 window.CwgParts = window.CwgParts || {};
 window.CwgParts.captions = function (kit) {
   "use strict";
@@ -6,6 +6,8 @@ window.CwgParts.captions = function (kit) {
   var h = kit.h, T = kit.T, S = kit.S, num = kit.num;
   var F = { cat: kit.store("cat") || null, text: "", tags: [], fav: false, unused: false }, picked = [];
   var side = null, bar = null, list = null, data = { n: 0, captions: [], tags: [] }, run = 0;
+  var news = null, ideas = [], job = null, W = Object.assign({ lang: T("English", "German"), length: "medium", n: 10, like: true, wish: "", tags: "" }, kit.store("write") || {});      // what the language model has written and is asked
+  var LANGS = [["English", "English"], ["German", "Deutsch"], ["French", "Français"], ["Spanish", "Español"], ["Italian", "Italiano"], ["Portuguese", "Português"], ["Dutch", "Nederlands"], ["Polish", "Polski"], ["Japanese", "日本語"]];
 
   function cats() { return (S.lists && S.lists.cats) || []; }
   function question(more) { return Object.assign({ cats: F.cat ? [F.cat] : [], text: F.text.trim(), tags: F.tags, fav: F.fav, unused: F.unused }, more); }
@@ -54,23 +56,97 @@ window.CwgParts.captions = function (kit) {
         } }, T("Delete category", "Kategorie löschen")))));
   }
 
+  // ------------------------------------------------------------ ideas from the language model
+  function ready() {
+    var w = S.st.settings.writer;
+    if (w.on && w.model) return true;
+    var d = kit.dialog(h("div", { class: "cwg-box" }, h("h3", null, T("Ideas from a language model", "Ideen von einem Sprachmodell")), h("p", null, T("CWG can ask a language model that runs in your own network, such as Ollama or LM Studio. Choose one in the settings first.", "CWG kann ein Sprachmodell fragen, das in deinem eigenen Netzwerk läuft, zum Beispiel Ollama oder LM Studio. Wähle zuerst eins in den Einstellungen.")),
+      h("div", { class: "cwg-end" }, h("button", { class: "cwg-b main", "data-focus": "1", onclick: function () { S.dialogs.slice().forEach(function (x) { x.close(); }); kit.go("settings"); } }, T("To the settings", "Zu den Einstellungen")), h("button", { class: "cwg-b", onclick: function () { d.close(); } }, T("Cancel", "Abbrechen")))));
+    return false;
+  }
+  function langs(change, first) { return kit.select(W.lang, (first ? [["", first]] : []).concat(LANGS), change); }
+  async function loadIdeas() {
+    try { var r = await kit.api("ideas", {}), j = r.jobs[0]; ideas = r.ideas; if (j && /^(waiting|running)$/.test(j.state) && !job) follow(j); drawIdeas(); } catch (e) { kit.oops(e); }
+  }
+  /* Shows what comes while the model is writing. */
+  async function follow(j, got) {
+    var n = -1;
+    job = j;
+    try { await kit.wait(j, function (row) { job = row; if (row.done !== n) { n = row.done; kit.api("ideas", {}).then(function (r) { ideas = r.ideas; drawIdeas(); if (got) got(); }).catch(function () { /* the next step brings them */ }); } else drawIdeas(); }); } catch (e) { if (e.code !== "stopped") kit.oops(e); }
+    job = null;
+    try { ideas = (await kit.api("ideas", {})).ideas; } catch (e) { /* they are there when the tab opens again */ }
+    drawIdeas();
+    if (got) got(true);
+  }
+  function askIdeas() {
+    if (!ready()) return;
+    var cat = F.cat || (cats()[0] || {}).key, wish = h("textarea", { class: "cwg-in full", rows: 2, maxlength: 800, "data-focus": "1", value: W.wish, placeholder: T("For example: about relaxing after work, a bit ironic", "Zum Beispiel: über Entspannen nach der Arbeit, etwas ironisch") });
+    async function ok() {
+      W.wish = wish.value.trim(); kit.store("write", W);
+      try { var j = await kit.api("write", Object.assign({ cat: cat }, W)); d.close(); if (S.tab !== "captions") kit.go("captions"); follow(j); } catch (e) { kit.oops(e); }
+    }
+    var d = kit.dialog(h("div", { class: "cwg-box" }, h("h3", null, T("Ideas from the language model", "Ideen vom Sprachmodell")), kit.field(T("Category", "Kategorie"), catSelect(cat, function (v) { cat = v; })), kit.field(T("What should they be like?", "Wie sollen sie sein?"), wish),
+      h("div", { class: "cwg-row" }, kit.field(T("Language", "Sprache"), langs(function (v) { W.lang = v; })), kit.field(T("Length", "Länge"), kit.chips(kit.named("length", S.lists.lengths), [W.length], function (v) { W.length = v[0]; }, { one: true, must: true, cls: "seg" }))),
+      kit.slider(T("How many", "Wie viele"), W.n, 1, 40, 1, function (v) { W.n = v; }), kit.check(T("like my own texts in this category", "wie meine eigenen Texte in dieser Kategorie"), W.like, function (v) { W.like = v; }, T("The model sees a few of them, favorites first.", "Das Modell sieht ein paar davon, Favoriten zuerst.")),
+      kit.field(T("Tags for them, with commas", "Tags dafür, mit Kommas"), h("input", { class: "cwg-in full", value: W.tags, oninput: function (e) { W.tags = e.target.value; } })),
+      h("div", { class: "cwg-end" }, h("button", { class: "cwg-b main", onclick: ok }, T("Write", "Schreiben")), h("button", { class: "cwg-b", onclick: function () { d.close(); } }, T("Cancel", "Abbrechen")))));
+  }
+  async function decide(q) {
+    try { var r = await kit.api("idea", q), gone = (q.drop || []).concat((q.take || []).map(function (x) { return x.id; })); if (S.lists) S.lists.cats = r.cats; ideas = ideas.filter(function (x) { return gone.indexOf(x.id) < 0; }); drawIdeas(); if (q.take) load(); return true; } catch (e) { kit.oops(e); return false; }
+  }
+  function drawIdeas() {
+    if (!news) return;
+    kit.clear(news);
+    if (!ideas.length && !job) return;
+    kit.add(news, h("div", { class: "cwg-card" }, h("div", { class: "cwg-row" }, h("b", { class: "grow" }, job ? T("The language model is writing … ", "Das Sprachmodell schreibt … ") + job.done + " / " + (job.total || "?") : T("Ideas from the language model", "Ideen vom Sprachmodell") + ": " + ideas.length),
+      job && h("button", { class: "cwg-b", onclick: function () { kit.api("job_stop", { i: job.id }).catch(kit.oops); } }, T("Stop", "Anhalten")), ideas.length > 1 && !job && [h("button", { class: "cwg-b", onclick: function () { decide({ take: ideas }); } }, T("Take all", "Alle nehmen")), h("button", { class: "cwg-b danger", onclick: function () { decide({ drop: ideas.map(function (x) { return x.id; }) }); } }, T("Throw all away", "Alle verwerfen"))]),
+      h("div", { class: "cwg-caps" }, ideas.map(function (x) {
+        return h("div", { class: "cwg-capt" }, kit.caption(x.text), h("div", { class: "cwg-row" }, h("small", { class: "cwg-dim grow" }, [kit.catName(x.cat)].concat(x.tags).join(" · ")), h("button", { class: "cwg-b", onclick: function () { decide({ take: [x] }); } }, T("Take", "Nehmen")),
+          h("button", { class: "cwg-b link", title: T("Edit", "Bearbeiten"), "aria-label": T("Edit", "Bearbeiten"), onclick: function () { edit(null, x); } }, kit.icon("Pen", "✎")), h("button", { class: "cwg-b link", title: T("Throw away", "Verwerfen"), "aria-label": T("Throw away", "Verwerfen"), onclick: function () { decide({ drop: [x.id] }); } }, "✕")));
+      }))));
+  }
+  /* Other versions of a text, below the field in which it is written. use(text): the user takes one. */
+  function versions(text, use) {
+    var box = h("div"), mine = [], lang = W.lang, other = langs(function (v) { other.value = ""; lang = v; go("translate"); }, T("Translate …", "Übersetzen …"));
+    other.value = "";
+    async function go(how) {
+      if (!ready() || job) return job && kit.say(T("The model is still busy.", "Das Modell ist noch beschäftigt."));
+      if (!text().trim()) return;
+      var before = ideas.reduce(function (m, x) { return Math.max(m, x.id); }, 0);
+      kit.clear(box).appendChild(h("p", { class: "cwg-dim" }, T("The language model is writing …", "Das Sprachmodell schreibt …")));
+      try {
+        follow(await kit.api("write", { text: text(), change: how, lang: how === "translate" ? lang : "the language of the text", n: how === "like" ? 5 : how === "translate" || how === "story" ? 1 : 3, cat: F.cat || "own" }), function (end) {
+          mine = ideas.filter(function (x) { return x.id > before; });
+          if (!mine.length) { if (end) kit.clear(box); return; }
+          kit.clear(box);
+          kit.add(box, mine.map(function (x) { return h("button", { type: "button", class: "cwg-version", onclick: function () { use(x.text); } }, kit.caption(x.text)); }));
+        });
+      } catch (e) { kit.clear(box); kit.oops(e); }
+    }
+    return { el: h("div", null, h("div", { class: "cwg-row" }, h("span", { class: "cwg-dim" }, T("Language model:", "Sprachmodell:")), S.lists.changes.filter(function (k) { return k !== "translate"; }).map(function (k) { return h("button", { type: "button", class: "cwg-b link", onclick: function () { go(k); } }, kit.name("change", k)); }),
+      other), box),
+      drop: function () { if (mine.length) kit.api("idea", { drop: mine.map(function (x) { return x.id; }) }).then(loadIdeas).catch(function () { /* they stay in the list */ }); } };
+  }
+
   // ------------------------------------------------------------ one text
   function catSelect(value, change) { return kit.select(value, cats().map(function (c) { return [c.key, T(c.name, c.name_de)]; }), change, { "class": "cwg-in full" }); }
-  function edit(c) {
-    var x = { text: c ? c.text : "", cat: c ? c.cat : F.cat || "own", tags: c ? c.tags.join(", ") : "", fav: !!(c && c.fav) }, show = h("div", { class: "cwg-capshow" });
+  /* c: a stored text, otherwise a new one; from: an idea it begins with. */
+  function edit(c, from) {
+    var b = c || from, x = { text: b ? b.text : "", cat: b ? b.cat : F.cat || "own", tags: b ? b.tags.join(", ") : "", fav: !!(c && c.fav) }, show = h("div", { class: "cwg-capshow" }), other = S.st.settings.writer.on ? versions(function () { return x.text; }, function (t) { x.text = ta.value = t; look(); }) : null;
     function look() { kit.clear(show).appendChild(kit.caption(x.text || " ")); }
     var ta = h("textarea", { class: "cwg-in full", rows: 8, "data-focus": "1", maxlength: 4000, value: x.text, oninput: function () { x.text = ta.value; look(); } });
     async function ok() {
       var tags = x.tags.split(",").map(function (t) { return t.trim(); }).filter(Boolean);
       var r = await call(c ? "caption_change" : "caption_add", c ? { i: c.id, text: x.text, cat: x.cat, tags: tags, fav: x.fav } : { rows: [{ text: x.text, cat: x.cat, tags: tags, fav: x.fav }] }, null);
       if (!r) return;
+      if (from) decide({ drop: [from.id] });
       kit.say(r.there ? T("This text is already there.", "Diesen Text gibt es schon.") : T("Saved.", "Gespeichert.")); d.close();
     }
     look();
-    var d = kit.dialog(h("div", { class: "cwg-box wide" }, h("h3", null, c ? T("Edit text", "Text bearbeiten") : T("New text", "Neuer Text")), h("div", { class: "cwg-two" }, h("div", null, ta, help()), show),
+    var d = kit.dialog(h("div", { class: "cwg-box wide" }, h("h3", null, c ? T("Edit text", "Text bearbeiten") : T("New text", "Neuer Text")), h("div", { class: "cwg-two" }, h("div", null, ta, other && other.el, help()), show),
       h("div", { class: "cwg-two" }, kit.field(T("Category", "Kategorie"), catSelect(x.cat, function (v) { x.cat = v; })), kit.field(T("Tags, with commas", "Tags, mit Kommas"), h("input", { class: "cwg-in full", value: x.tags, oninput: function (e) { x.tags = e.target.value; } }))),
       kit.check(T("favorite: comes more often", "Favorit: kommt öfter"), x.fav, function (v) { x.fav = v; }),
-      h("div", { class: "cwg-end" }, h("button", { class: "cwg-b main", onclick: ok }, T("Save", "Speichern"), h("kbd", null, "Ctrl+S")), h("button", { class: "cwg-b", onclick: function () { d.close(); } }, T("Cancel", "Abbrechen")))), { key: function (k, e) { if ((e.ctrlKey || e.metaKey) && k === "s") { ok(); return true; } return false; } });
+      h("div", { class: "cwg-end" }, h("button", { class: "cwg-b main", onclick: ok }, T("Save", "Speichern"), h("kbd", null, "Ctrl+S")), h("button", { class: "cwg-b", onclick: function () { d.close(); } }, T("Cancel", "Abbrechen")))), { onclose: function () { if (other) other.drop(); }, key: function (k, e) { if ((e.ctrlKey || e.metaKey) && k === "s") { ok(); return true; } return false; } });
   }
   function help() {
     return h("div", { class: "cwg-dim cwg-tip" }, [["# ", T("at the start of a line: headline", "am Zeilenanfang: Überschrift")], ["*…*", T("in the accent color", "in der Akzentfarbe")], ["---", T("a line of its own: next panel of a story", "eigene Zeile: nächstes Feld einer Geschichte")], ["{a|b|c}", T("one of them at random", "zufällig eins davon")],
@@ -126,6 +202,7 @@ window.CwgParts.captions = function (kit) {
         h("small", { class: "cwg-dim grow" }, (F.cat ? [] : [kit.catName(c.cat)]).concat(c.tags).concat(c.used ? [T("used " + c.used + "×", c.used + "× benutzt")] : []).join(" · ")),
         h("button", { class: "cwg-b link star" + (c.fav ? " fav" : ""), title: T("Favorite", "Favorit"), "aria-label": T("Favorite", "Favorit"), onclick: function (e) { c.fav = !c.fav; e.currentTarget.classList.toggle("fav", c.fav); kit.api("caption_change", { i: c.id, fav: c.fav }).catch(kit.oops); } }, kit.icon("Star", "★")),
         h("button", { class: "cwg-b link", title: T("Edit", "Bearbeiten"), "aria-label": T("Edit", "Bearbeiten"), onclick: function () { edit(c); } }, kit.icon("Pen", "✎")),
+        kit.parts.create.parts(c.text).length > 1 && h("button", { class: "cwg-b link", title: T("A picture for each part", "Ein Bild für jeden Teil"), onclick: function () { kit.parts.create.story(c.text, c.cat); } }, T("Slideshow", "Diashow")),
         h("button", { class: "cwg-b link", onclick: function () { kit.parts.create.use({ type: "caption", text: c.text, cats: [c.cat] }); } }, T("Make pictures", "Bilder machen"))));
     })), !data.n && h("div", { class: "cwg-empty" }, h("p", null, F.text || F.tags.length || F.fav || F.unused ? T("No text fits.", "Kein Text passt.") : T("There is no text here yet. Write some, or import a file.", "Hier gibt es noch keinen Text. Schreib welche oder importiere eine Datei.")), h("div", { class: "cwg-row center" }, h("button", { class: "cwg-b main", onclick: function () { edit(null); } }, T("New text", "Neuer Text")), h("button", { class: "cwg-b", onclick: bringIn }, T("Import", "Importieren")))),
     data.captions.length < data.n && h("button", { class: "cwg-b", onclick: function () { load(true); } }, T("More (" + num(data.n - data.captions.length) + ")", "Mehr (" + num(data.n - data.captions.length) + ")"))]);
@@ -139,15 +216,21 @@ window.CwgParts.captions = function (kit) {
       kit.check(T("favorites", "Favoriten"), F.fav, function (v) { F.fav = v; load(); }), kit.check(T("never used", "nie benutzt"), F.unused, function (v) { F.unused = v; load(); })]);
   }
   function page(box) {
-    box.appendChild(h("div", { class: "cwg-split" }, side = h("div", { class: "cwg-panel cwg-cats" }), h("div", { class: "cwg-main" }, bar = h("div", { class: "cwg-bar" }), list = h("div"))));
-    drawSide(); drawBar(); drawList(); load();
+    box.appendChild(h("div", { class: "cwg-split" }, side = h("div", { class: "cwg-panel cwg-cats" }), h("div", { class: "cwg-main" }, bar = h("div", { class: "cwg-bar" }), news = h("div", { class: "cwg-ideas" }), list = h("div"))));
+    drawSide(); drawBar(); drawList(); drawIdeas(); load(); loadIdeas();
+  }
+  /* The chosen texts one after the other, each on a picture of its own. */
+  function asStory() {
+    var l = picked.map(function (i) { return data.captions.find(function (c) { return c.id === i; }); }).filter(Boolean);
+    if (l.length) kit.parts.create.story(l.map(function (c) { return c.text; }).join("\n---\n"), l[0].cat);
   }
   function foot(el) {
     var out;
-    kit.add(el, [h("button", { class: "cwg-b main", onclick: function () { edit(null); } }, T("New text", "Neuer Text"), h("kbd", null, "N")), h("button", { class: "cwg-b", onclick: bringIn }, T("Import", "Importieren")),
+    kit.add(el, [h("button", { class: "cwg-b main", onclick: function () { edit(null); } }, T("New text", "Neuer Text"), h("kbd", null, "N")), h("button", { class: "cwg-b", onclick: askIdeas }, T("Ideas …", "Ideen …")), h("button", { class: "cwg-b", onclick: bringIn }, T("Import", "Importieren")),
+      picked.length > 1 && h("button", { class: "cwg-b", onclick: asStory }, T("Slideshow of " + num(picked.length), "Diashow aus " + num(picked.length))),
       out = h("button", { class: "cwg-b", disabled: !data.n, onclick: function () { kit.pop(out, h("div", { class: "cwg-menu" }, ["json", "csv", "txt"].map(function (k) { return h("button", { type: "button", onclick: function () { bringOut(k); } }, k.toUpperCase()); }))); } }, T("Export " + num(data.n), num(data.n) + " exportieren")),
       picked.length > 0 && h("button", { class: "cwg-b danger", onclick: function () { kit.ask(T("Delete " + num(picked.length) + " texts?", num(picked.length) + " Texte löschen?"), null, T("Delete", "Löschen"), function () { call("caption_delete", { ids: picked }); }, true); } }, T("Delete " + num(picked.length), num(picked.length) + " löschen")),
       h("button", { class: "cwg-b link far", title: T("Neutral texts to try everything out", "Neutrale Texte zum Ausprobieren"), onclick: async function () { var r = await call("samples", { lang: T("en", "de") }); if (r) kit.say(T(num(r.added) + " samples added.", num(r.added) + " Beispiele hinzugefügt.")); } }, T("Add samples", "Beispiele hinzufügen"))]);
   }
-  return { page: page, foot: foot, key: function (k) { if (k !== "n") return false; edit(null); return true; }, hide: function () { side = bar = list = null; }, show: function (cat) { F.cat = cat || null; kit.store("cat", F.cat); } };
+  return { page: page, foot: foot, key: function (k) { if (k !== "n") return false; edit(null); return true; }, hide: function () { side = bar = list = news = null; }, show: function (cat) { F.cat = cat || null; kit.store("cat", F.cat); } };
 };

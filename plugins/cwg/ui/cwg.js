@@ -1,5 +1,5 @@
 /* CWG - Stash UI (plain JS, no build step).
- * Page /cwg: suggestions, editor, cutouts, captions, gallery and settings.
+ * Page /cwg: suggestions, editor, cutouts, captions, gallery, the wallpaper of the day and settings. And the button on Stash's own pictures.
  * Every tab has a file of its own. Each adds a function to window.CwgParts that gets the helpers from here (the kit) and returns
  * { page(box), foot(bar), key(k, e), tick(), hide() } - everything apart from page is optional.
  * Stash sends all files as one script; this one comes last. */
@@ -114,30 +114,42 @@
     return j;
   }
   function problem(text, code) { var e = new Error(text); e.code = code; return e; }
+  /* Waits for work in the background. row: what the service said when it began; step(row): how far it is. Gives its result. */
+  async function wait(row, step) {
+    var bad = 0;
+    for (;;) {
+      if (step) step(row);
+      if (row.state === "done") return row.result;
+      if (row.state === "error") throw problem(said(row.error, row.code), row.code);
+      if (row.state === "stopped") throw problem(T("Stopped.", "Angehalten."), "stopped");
+      await new Promise(function (r) { setTimeout(r, 500); });
+      try { row = await api("job", { i: row.id }); bad = 0; } catch (e) { if (e.code === "login" || ++bad > 8) throw e; }
+    }
+  }
   /* The service speaks English. What a user meets often is said in their language. */
   function said(text, code) {
     var t = { none: ["No picture fits this choice.", "Kein Bild passt zu dieser Auswahl."], small: ["No picture is big enough for this format.", "Kein Bild ist groß genug für dieses Format."],
       cuts: ["There is no good cutout for this choice.", "Zu dieser Auswahl gibt es keinen guten Freisteller."], text: ["There is no text for this choice yet.", "Zu dieser Auswahl gibt es noch keinen Text."],
       layout: ["No layout fits this format and text.", "Keine Anordnung passt zu Format und Text."], blocked: ["A picture in it may not be used (any more).", "Ein Bild darin darf nicht (mehr) verwendet werden."],
-      picture: ["Stash does not give out this picture.", "Stash gibt dieses Bild nicht heraus."] }[code];
+      picture: ["Stash does not give out this picture.", "Stash gibt dieses Bild nicht heraus."], take: ["The chosen picture may not be used, or it has no place in this layout.", "Das gewählte Bild darf nicht verwendet werden oder hat in dieser Anordnung keinen Platz."] }[code];
     return t ? T(t[0], t[1]) : text;
   }
 
   // ------------------------------------------------------------ names of everything that can be chosen: [English, German]
   var NAMES = {
-    layout: { full: ["Full picture", "Ganzes Bild"], focus: ["Picture on blur", "Bild vor Unschärfe"], strips: ["Strips", "Streifen"], mosaic: ["Mosaic", "Mosaik"], polaroids: ["Polaroids", "Polaroids"], hexes: ["Honeycomb", "Waben"],
+    layout: { full: ["Full picture", "Ganzes Bild"], focus: ["Picture on blur", "Bild vor Unschärfe"], strips: ["Strips", "Streifen"], mosaic: ["Collage", "Collage"], polaroids: ["Polaroids", "Polaroids"], hexes: ["Honeycomb", "Waben"],
       cutout: ["Cutout", "Freisteller"], popout: ["Out of the frame", "Aus dem Rahmen"], halo: ["Circle behind", "Kreis dahinter"], echo: ["Echo", "Echo"], row: ["Side by side", "Nebeneinander"], split: ["Picture and cutout", "Bild und Freisteller"],
       shapes: ["Shapes", "Formen"], side: ["Text beside", "Text daneben"], below: ["Text below", "Text darunter"], over: ["Text on the picture", "Text auf dem Bild"], meme: ["Meme", "Meme"], cutside: ["Cutout and text", "Freisteller und Text"],
       behind: ["Text behind the person", "Text hinter der Person"], poster: ["Poster", "Plakat"], polaroid: ["Polaroid", "Polaroid"], quote: ["Quote", "Zitat"], diagonal: ["Diagonal", "Diagonal"], story: ["Story in panels", "Geschichte in Feldern"],
-      bubbles: ["Speech bubbles", "Sprechblasen"], list: ["List", "Liste"], screens: ["Several screens", "Mehrere Bildschirme"] },
+      bubbles: ["Speech bubbles", "Sprechblasen"], list: ["List", "Liste"], screens: ["Several screens", "Mehrere Bildschirme"], tiles: ["Mosaic", "Mosaik"] },
     scheme: { night: ["Night", "Nacht"], neon: ["Neon", "Neon"], noir: ["Noir", "Noir"], gold: ["Gold", "Gold"], wine: ["Wine", "Wein"], royal: ["Royal", "Royal"], ocean: ["Ocean", "Meer"], forest: ["Forest", "Wald"], sunset: ["Sunset", "Abendrot"],
       candy: ["Candy", "Bonbon"], pastel: ["Pastel", "Pastell"], lavender: ["Lavender", "Lavendel"], peach: ["Peach", "Pfirsich"], mint: ["Mint", "Minze"], ice: ["Ice", "Eis"], paper: ["Paper", "Papier"], gray: ["Gray", "Grau"],
-      picture: ["From the picture, dark", "Aus dem Bild, dunkel"], picture_light: ["From the picture, light", "Aus dem Bild, hell"], own: ["My color", "Eigene Farbe"] },
+      picture: ["From the picture, dark", "Aus dem Bild, dunkel"], picture_light: ["From the picture, light", "Aus dem Bild, hell"], own: ["My color", "Eigene Farbe"], copy: ["Copied style", "Kopierter Stil"] },
     pattern: { plain: ["One color", "Einfarbig"], gradient: ["Gradient", "Verlauf"], glow: ["Glow", "Schein"], mesh: ["Color clouds", "Farbwolken"], rays: ["Rays", "Strahlen"], rings: ["Rings", "Ringe"], spiral: ["Spiral", "Spirale"],
       stripes: ["Stripes", "Streifen"], dots: ["Dots", "Punkte"], halftone: ["Halftone", "Raster"], checker: ["Checkers", "Karos"], grid: ["Grid", "Gitter"], waves: ["Waves", "Wellen"], hearts: ["Hearts", "Herzen"], stars: ["Stars", "Sterne"],
-      bokeh: ["Bokeh", "Bokeh"], paper: ["Paper", "Papier"], words: ["Words", "Wörter"], blur: ["Blurred picture", "Unscharfes Bild"] },
+      bokeh: ["Bokeh", "Bokeh"], paper: ["Paper", "Papier"], words: ["Words", "Wörter"], blur: ["Blurred picture", "Unscharfes Bild"], mosaic: ["Mosaic", "Mosaik"] },
     look: { none: ["Original", "Original"], bw: ["Black and white", "Schwarz-Weiß"], noir: ["Noir", "Noir"], duo: ["Two colors", "Zwei Farben"], duo2: ["Two colors, other", "Zwei Farben, anders"], poster: ["Poster", "Plakat"], sepia: ["Sepia", "Sepia"],
-      warm: ["Warm", "Warm"], cool: ["Cool", "Kühl"], faded: ["Faded", "Verblasst"], vivid: ["Vivid", "Kräftig"], film: ["Film", "Film"], dream: ["Dreamy", "Verträumt"] },
+      warm: ["Warm", "Warm"], cool: ["Cool", "Kühl"], faded: ["Faded", "Verblasst"], vivid: ["Vivid", "Kräftig"], film: ["Film", "Film"], dream: ["Dreamy", "Verträumt"], copy: ["Copied style", "Kopierter Stil"] },
     edit: { clean: ["Clean", "Schlicht"], border: ["Border", "Rahmen"], round: ["Round corners", "Runde Ecken"], sticker: ["Sticker", "Sticker"], glow: ["Glow", "Leuchten"], paper: ["Torn paper", "Gerissenes Papier"], film: ["Film grain", "Filmkorn"], dream: ["Dreamy", "Verträumt"] },
     shape: { rect: ["Rectangle", "Rechteck"], round: ["Pill", "Pille"], ellipse: ["Ellipse", "Ellipse"], circle: ["Circle", "Kreis"], hexagon: ["Hexagon", "Sechseck"], diamond: ["Diamond", "Raute"], arch: ["Arch", "Bogen"], heart: ["Heart", "Herz"],
       star: ["Star", "Stern"], slant: ["Slanted", "Schräg"], slant2: ["Slanted, other way", "Schräg, andersherum"], blob: ["Blob", "Klecks"], ticket: ["Ticket", "Ticket"], torn: ["Torn paper", "Gerissenes Papier"] },
@@ -153,6 +165,14 @@
     layer: { photo: ["Picture", "Bild"], cut: ["Cutout", "Freisteller"], text: ["Text", "Text"], shape: ["Shape", "Form"], shade: ["Shade", "Verlauf"], veil: ["Cover", "Abdeckung"] },
     veil: { blur: ["Blur", "Unschärfe"], pixel: ["Pixels", "Pixel"], bar: ["Bar", "Balken"] },
     side: { top: ["Top", "Oben"], right: ["Right", "Rechts"], bottom: ["Bottom", "Unten"], left: ["Left", "Links"] },
+    way: { drift: ["Floating", "Schweben"], sway: ["From side to side", "Hin und her"], push: ["Coming closer", "Näher kommen"] },
+    tile: { square: ["Squares", "Quadrate"], wide: ["Wide", "Quer"], tall: ["Upright", "Hochkant"] },
+    fade: { fade: ["Fade", "Überblenden"], slide: ["Slide", "Schieben"], cut: ["Hard cut", "Harter Schnitt"] },
+    every: { hour: ["every hour", "jede Stunde"], "6h": ["every 6 hours", "alle 6 Stunden"], "12h": ["every 12 hours", "alle 12 Stunden"], day: ["every day", "jeden Tag"] },
+    length: { short: ["Short", "Kurz"], medium: ["Medium", "Mittel"], long: ["Long", "Lang"], story: ["Story in parts", "Geschichte in Teilen"] },
+    change: { shorter: ["Shorter", "Kürzer"], other: ["In other words", "Anders gesagt"], like: ["More like this", "Mehr in dieser Art"], translate: ["Translate", "Übersetzen"], story: ["As a story", "Als Geschichte"] },
+    point: { tag: ["Tag", "Tag"], perf: ["Performer", "Darsteller"], part: ["Body part", "Körperteil"], pose: ["Pose", "Pose"], layout: ["Layout", "Anordnung"], scheme: ["Colors", "Farben"], pattern: ["Background", "Hintergrund"], look: ["Look", "Bildstil"],
+      edit: ["Finish", "Bearbeitung"], font: ["Font", "Schrift"], cat: ["Texts", "Texte"] },
     out: { minors: ["words about minors or youth, or an age under 18", "Wörter über Minderjährige oder Jugend, oder ein Alter unter 18"], unaware: ["candid, spy, voyeur, leaked and the like", "Candid, Spy, Voyeur, Leaked und Ähnliches"],
       private: ["private in Tag Review", "privat in Tag Review"], left_out: ["tags you leave out", "Tags, die du auslässt"], mine: ["made by CWG", "von CWG gemacht"], clip: ["clips and moving pictures", "Clips und bewegte Bilder"],
       unnamed: ["performer removed", "Darsteller entfernt"], gone: ["deleted", "gelöscht"] }
@@ -160,6 +180,12 @@
   function name(kind, key) { var n = (NAMES[kind] || {})[key]; return n ? T(n[0], n[1]) : String(key); }
   function named(kind, keys) { return keys.map(function (k) { return [k, name(kind, k)]; }); }
   function catName(key) { var c = ((S.lists && S.lists.cats) || []).find(function (x) { return x.key === key; }); return c ? T(c.name, c.name_de) : key || ""; }
+
+  /* A point of the taste: what it is called, whatever kind it is. Parts end with + if they are covered. */
+  function pointName(kind, key, text) {
+    var bare = String(key).replace(/\+$/, "");
+    return kind === "tag" || kind === "perf" ? text : kind === "cat" ? catName(key) : kind === "font" ? (((S.lists || {}).fonts || []).find(function (f) { return f.key === key; }) || { name: key }).name : name(kind, bare) + (bare !== String(key) ? T(", covered", ", bedeckt") : "");
+  }
 
   // ------------------------------------------------------------ state
   var S = { tab: store("tab") || "create", st: null, lists: null, root: null, down: false, loggedOut: false, dialogs: [], pop: null, gate: null };
@@ -183,18 +209,18 @@
   // ------------------------------------------------------------ dialogs (can lie on top of each other) and small lists
   function dialog(box, o) {                                // o: {cls, key(k, e), onclose}
     o = o || {};
-    var d = { key: o.key, close: close }, down = false;
-    d.el = h("div", { class: "cwg-dark " + (o.cls || ""), role: "dialog", "aria-modal": "true", onpointerdown: function (e) { down = e.target === d.el; }, onclick: function (e) { if (down && e.target === d.el) close(); } }, box);
+    var d = { key: o.key, close: close }, down = false, was = document.activeElement, back = was && was.matches(":focus-visible");        // somebody who uses the keyboard goes on where they were
+    d.el = h("div", { class: "cwg-dark " + (o.cls || ""), role: "dialog", "aria-modal": "true", tabindex: "-1", onpointerdown: function (e) { down = e.target === d.el; }, onclick: function (e) { if (down && e.target === d.el) close(); } }, box);
     function close() {
       var i = S.dialogs.indexOf(d);
       if (i < 0) return;
       S.dialogs.splice(i, 1); d.el.remove(); closePop();
+      if (back && was.isConnected) was.focus({ preventScroll: true });
       if (o.onclose) o.onclose();
     }
     S.dialogs.push(d);
     document.body.appendChild(d.el);
-    var f = box.querySelector("[data-focus]");
-    if (f) f.focus();
+    (box.querySelector("[data-focus]") || d.el).focus({ preventScroll: true });                        // otherwise the space bar would press the button behind it again
     return d;
   }
   function ask(title, text, label, fn, danger) {
@@ -402,6 +428,12 @@
       picker(placeholder || T("+ tag", "+ Tag"), findTags, function (x) { if (!list.some(function (y) { return y.id === x.id; })) change(list.concat([{ id: x.id, name: x.name }])); }));
   }
   function download(address) { var a = h("a", { href: address, style: "display:none" }); document.body.appendChild(a); a.click(); a.remove(); }
+  /* Text into the clipboard, also without HTTPS. */
+  function clip(text) {
+    function old() { var t = h("textarea", { value: text, style: "position:fixed;opacity:0" }); (S.dialogs.length ? S.dialogs[S.dialogs.length - 1].el : document.body).appendChild(t); t.select(); var ok = document.execCommand("copy"); t.remove(); return ok; }
+    function done(ok) { say(ok ? T("Copied.", "Kopiert.") : T("The browser does not allow copying. Please mark the text yourself.", "Der Browser erlaubt das Kopieren nicht. Bitte den Text selbst markieren."), { bad: !ok }); }
+    if (navigator.clipboard && window.isSecureContext) navigator.clipboard.writeText(text).then(function () { done(true); }, function () { done(old()); }); else done(old());
+  }
   /* A caption as it will look: headline, accents, panels. */
   function caption(text) {
     return h("div", { class: "cwg-cap" }, String(text).split("\n").map(function (line) {
@@ -413,7 +445,7 @@
   }
 
   // ------------------------------------------------------------ the frame of the page
-  var TABS = function () { return [["create", T("Create", "Erstellen")], ["editor", "Editor"], ["cuts", T("Cutouts", "Freisteller")], ["captions", T("Texts", "Texte")], ["gallery", T("Gallery", "Galerie")], ["settings", T("Settings", "Einstellungen")]]; };
+  var TABS = function () { return [["create", T("Create", "Erstellen")], ["editor", "Editor"], ["cuts", T("Cutouts", "Freisteller")], ["captions", T("Texts", "Texte")], ["gallery", T("Gallery", "Galerie")], ["daily", T("Every day", "Täglich")], ["settings", T("Settings", "Einstellungen")]]; };
 
   function go(tab) {
     if (parts[S.tab] && parts[S.tab].hide) parts[S.tab].hide();
@@ -423,7 +455,7 @@
   }
   /* Why the page cannot be shown: "" if it can. */
   function gate() {
-    var st = S.st, pics = /^(create|editor|cuts|gallery)$/.test(S.tab);
+    var st = S.st, pics = /^(create|editor|cuts|gallery|daily)$/.test(S.tab);
     if (S.loggedOut) return "login";
     if (S.down) return "down";
     if (!st || !S.lists) return "wait";
@@ -477,6 +509,8 @@
     if (!el) return;
     clear(el);
     if (!st) return;
+    var j = (st.jobs || []).find(function (x) { return x.kind === "film"; }) || (st.jobs || []).find(function (x) { return x.kind === "writer"; });
+    if (j && !(j.kind === "writer" && S.tab === "captions")) return add(el, h("button", { class: "cwg-b link", onclick: function () { if (j.kind === "film") parts.gallery.films(); go(j.kind === "film" ? "gallery" : "captions"); } }, h("span", { class: "wide" }, j.kind === "film" ? T("makes a film ", "macht einen Film ") : T("writes texts ", "schreibt Texte ")), h("span", { class: "narrow" }, icon(j.kind === "film" ? "Film" : "Pen", ""), " "), j.total ? Math.round(100 * j.done / j.total) + " %" : "…"));
     if (st.sync.state === "running" && st.counts.usable) add(el, T("reading Stash ", "liest Stash ") + (st.sync.total ? num(st.sync.done) + " / " + num(st.sync.total) : "…"));
     else if (st.working) add(el, h("button", { class: "cwg-b link", onclick: function () { go("cuts"); } }, T("making cutouts, " + num(st.night.left) + " left", "macht Freisteller, noch " + num(st.night.left))));
   }
@@ -490,9 +524,12 @@
     } catch (e) { /* the page itself shows it */ }
   }
   async function start() {
+    var pic = Number((/[?&]pic=(\d+)/.exec(location.search) || [])[1]);
     await configure();
+    if (pic) { S.tab = "create"; window.history.replaceState(window.history.state, "", ROUTE); }        // the same picture only once, not again with every reload
     render();
     try { await api("state?open=1"); await lists(); } catch (e) { /* the page itself shows it */ }
+    if (pic && S.lists) await parts.create.around(pic);
     render();
   }
 
@@ -507,13 +544,14 @@
       e.stopImmediatePropagation();
       return;
     }
+    if (k === "tab") S.mouse = false;
     if (typing && !((e.ctrlKey || e.metaKey) && k === "s")) return;
-    if ((k === "enter" || k === " ") && t && /^(BUTTON|A|SUMMARY)$/.test(t.tagName)) return;          // a focused button does its own thing
+    if ((k === "enter" || k === " ") && !S.mouse && t && /^(BUTTON|A|SUMMARY)$/.test(t.tagName)) return;          // a button chosen with the keyboard does its own thing; one that was clicked does not take the keys
     if (t && t.type === "range" && /^arrow/.test(k)) return;
     if (fn && fn(k, e)) { e.preventDefault(); e.stopImmediatePropagation(); }
     else if (!e.ctrlKey && !e.metaKey && !e.altKey && k.length === 1) e.stopImmediatePropagation();    // Stash's own one-letter keys would leave this page
   }
-  function onDown(e) { if (S.pop && !S.pop.contains(e.target) && !S.pop._at.contains(e.target)) closePop(); }
+  function onDown(e) { S.mouse = true; if (S.pop && !S.pop.contains(e.target) && !S.pop._at.contains(e.target)) closePop(); }
   /* The room Stash's menu bar takes: above the page, on phones below it. */
   function place() {
     if (!S.root) return;
@@ -526,7 +564,8 @@
   var kit = {
     S: S, h: h, add: add, clear: clear, icon: icon, svg: svg, T: T, num: num, many: many, dur: dur, bytes: bytes, store: store, debounce: debounce, copy: copy, clamp: clamp, api: api, url: url, name: name, named: named, catName: catName, small: small,
     say: say, oops: oops, set: set, lists: lists, dialog: dialog, ask: ask, pop: pop, closePop: closePop, select: select, field: field, check: check, slider: slider, pct: pct, chips: chips, color: color, fontField: fontField,
-    picker: picker, findPeople: findPeople, findTags: findTags, thumb: thumb, still: still, mug: mug, chosen: chosen, whoField: whoField, tagField: tagField, download: download, caption: caption, render: render, foot: foot, go: go, tick: tick
+    picker: picker, findPeople: findPeople, findTags: findTags, thumb: thumb, still: still, mug: mug, chosen: chosen, whoField: whoField, tagField: tagField, download: download, caption: caption, render: render, foot: foot, go: go, tick: tick,
+    wait: wait, clip: clip, base: base, pointName: pointName
   };
   var parts = kit.parts = {};
   Object.keys(window.CwgParts || {}).forEach(function (k) { parts[k] = window.CwgParts[k](kit); });
@@ -547,11 +586,31 @@
     S.dialogs.slice().forEach(function (d) { d.close(); });
     window.removeEventListener("keydown", onKey, true); document.removeEventListener("pointerdown", onDown, true); window.removeEventListener("resize", onSize);
   }
-  function open(ev) {
-    var hist = window.PluginApi && window.PluginApi.utils && window.PluginApi.utils.history;
-    if (ev) { if (ev.ctrlKey || ev.metaKey) return; ev.preventDefault(); }
-    if (hist && hist.push) hist.push(ROUTE);
-    else { window.history.pushState({}, "", ROUTE); window.dispatchEvent(new PopStateEvent("popstate")); }
+  function open(ev, more) {
+    var hist = window.PluginApi && window.PluginApi.utils && window.PluginApi.utils.history, to = ROUTE + (typeof more === "string" ? more : "");
+    if (ev) { if (ev.ctrlKey || ev.metaKey || ev.button) return; ev.preventDefault(); ev.stopPropagation(); }
+    if (hist && hist.push) hist.push(to);
+    else { window.history.pushState({}, "", to); window.dispatchEvent(new PopStateEvent("popstate")); }
+  }
+  /* "Make a CWG from this": in the toolbar of a picture's own page, and on the cards when the mouse is over them. */
+  function onPictures(P, R) {
+    var e = R.createElement, dom = P.ReactDOM;
+    function glyph() { var d = P.libraries.FontAwesomeSolid && P.libraries.FontAwesomeSolid.faWandMagicSparkles; return d ? e("svg", { viewBox: "0 0 " + d.icon[0] + " " + d.icon[1], className: "cwg-ic", "aria-hidden": true }, e("path", { d: [].concat(d.icon[4]).join(" "), fill: "currentColor" })) : "CWG"; }
+    function link(id, cls) { var t = T("Make a CWG from this", "Daraus ein CWG machen"); return e("a", { href: ROUTE + "?pic=" + id, className: cls, title: t, "aria-label": t, onClick: function (ev) { open(ev, "?pic=" + id); } }, glyph()); }
+    function Tool(props) {
+      var at = R.useState(null);
+      R.useEffect(function () {
+        var bars = document.querySelectorAll(".image-toolbar .image-toolbar-group"), bar = bars[bars.length - 1], s;
+        if (!bar) return undefined;
+        s = document.createElement("span");
+        bar.insertBefore(s, bar.firstChild); at[1](s);
+        return function () { s.remove(); };
+      }, [props.id]);
+      return at[0] && dom ? dom.createPortal(link(props.id, "cwg-from minimal btn btn-secondary"), at[0]) : null;
+    }
+    function after(part, make) { P.patch.after(part, function (props) { var was = arguments[arguments.length - 1], mine = props && props.image && make(props); return mine ? e(R.Fragment, null, was, mine) : was; }); }
+    after("ImageDetailPanel", function (props) { return e(Tool, { key: "cwg-tool", id: props.image.id }); });
+    after("ImageCard.Overlays", function (props) { return props.selecting ? null : e("span", { key: "cwg-card", className: "cwg-oncard" }, link(props.image.id, "cwg-from")); });
   }
   function register() {
     var P = window.PluginApi, R = P && P.React;
@@ -567,6 +626,7 @@
       }, R.createElement("span", null, "CWG")));
       return [Object.assign({}, props, { children: [].concat(props.children || [], [a]) })];
     });
+    try { onPictures(P, R); } catch (e) { console.warn("cwg: no button on pictures", e); }         // everything else works without it
     return true;
   }
   if (!register()) { var tries = 0, wait = setInterval(function () { if (register() || ++tries > 50) clearInterval(wait); }, 100); }

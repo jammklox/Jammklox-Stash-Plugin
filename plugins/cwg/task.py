@@ -6,17 +6,28 @@ from the caller), the name has to be one of CWG's, the content has to be a pictu
 
 args: {mode: "write", folder, name, part, parts, size, data: base64}
 output: {path} with the last part, {ok: true} before that
+
+It can also pass a question on to a language model that answers only on this machine or inside Stash's container (writer.py). Only
+addresses of the own network are possible, and only the few paths such a server has.
+
+args: {mode: "ask", url, body: JSON as text, or "" for a GET}
+output: {status, text}
 """
 
 import base64
+import http.client
+import ipaddress
 import json
 import os
 import re
+import socket
 import sys
 import urllib.request
+from urllib.parse import urlsplit
 
 NAME = re.compile(r"cwg-\d{1,9}(-[a-z0-9-]{1,80})?\.(png|jpg|webp)")
 MOST = 200_000_000
+ASK = ("/api/tags", "/api/chat", "/v1/models", "/v1/chat/completions")
 
 
 def libraries(conn):
@@ -88,9 +99,36 @@ def write(a, roots):
         raise
 
 
+def home(host, port):
+    """The address behind a name, if it is in the own network."""
+    at = [x[4][0] for x in socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)]
+    for a in at:
+        ip = ipaddress.ip_address(a.split("%")[0])
+        ip = getattr(ip, "ipv4_mapped", None) or ip
+        if ip.is_global or ip.is_multicast or ip.is_unspecified:
+            raise ValueError("%s is not in your own network" % host)
+    return at[0]
+
+
+def ask(a):
+    u = urlsplit(str(a["url"]))
+    if u.scheme != "http" or u.path not in ASK or u.query or u.username or not u.hostname:
+        raise ValueError("this is no address of a language model")
+    body, port = str(a.get("body") or "").encode(), u.port or 80
+    try:
+        c = http.client.HTTPConnection(home(u.hostname, port), port, timeout=900)          # the address that was checked, not the name again
+        c.request("POST" if body else "GET", u.path, body or None, {"Host": u.netloc, "Content-Type": "application/json"})
+        r = c.getresponse()
+        return {"status": r.status, "text": r.read(4_000_000).decode("utf-8", "replace")}
+    except (OSError, http.client.HTTPException) as exc:
+        raise ValueError("the language model does not answer: %s" % exc) from exc
+
+
 def main():
     q = json.loads(sys.stdin.read() or "{}")
     a = q.get("args") or {}
+    if a.get("mode") == "ask":
+        return ask(a)
     if a.get("mode") != "write":
         raise ValueError("unknown mode")
     return write(a, libraries(q.get("server_connection")))
