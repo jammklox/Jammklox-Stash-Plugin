@@ -126,6 +126,7 @@ Notes from building the plugins in this repo against **Stash v0.32**. Where a no
 - **Open an overlay on `click`, not on `pointerup`.** On a phone the browser sends its `click` after that, and it hits whatever is there by then: your new overlay, which closes again at once.
 - **Swiping with pointer events:** call `setPointerCapture` only after the finger has moved a few pixels. A captured pointer sends its `click` to the capturing element, and buttons inside it stop working. Also set `touch-action: none`, and treat `pointercancel` as "nothing happened".
 - **All icons of Font Awesome** (the free solid ones) are in `PluginApi.libraries.FontAwesomeSolid`, so a plugin needs no pictures of its own.
+- **Pictures from a POST:** `URL.createObjectURL` does not work, because Stash's policy allows `data:` and every address, but no `blob:`. Draw the answer into a canvas with `createImageBitmap(await response.blob())` (verified, CWG).
 - **There is no patchable `Lightbox` component.** Covering every image surface by patching is whack-a-mole. Beta Safe solves this with a proxy instead.
 - **Stash builds absolute media URLs from the request's `Host` header**, e.g. `paths.thumbnail = http://<host>/image/1/thumbnail?t=…`. A proxy must forward `Host` unchanged, and then all media URLs come back through the proxy (verified).
 - **A fresh Stash install shows a "Release Notes" modal** on the first page load. UI tests have to close it, or set `configureUISetting(key: "lastNoteSeen", value: 99999999)` before.
@@ -199,6 +200,12 @@ Notes from building the plugins in this repo against **Stash v0.32**. Where a no
 - **A copy of Stash's data in your service has a race.** The service asks Stash for changes, the user saves something, and then the older answer arrives and overwrites the newer state. Remember when you wrote each item, and ignore answers that were asked for before that.
 - **A long calculation in numpy blocks other threads** when it consists of many small steps. Give it an executor with one thread of its own, and hand over the finished result under a lock.
 - **Keep data outside the plugin folder**, because plugin updates replace that folder. Use `/var/lib/<name>` or `<config dir>/plugin_data/<id>`.
+- **Reading the SQLite database of another service:** `file:<path>?mode=ro` is enough while that service runs. If nobody has the file open (no `-wal` next to it) and you may not write into the folder, SQLite cannot open a WAL database, unless you add `immutable=1`. Close it again at once, and treat every error as "not known".
+- **A list of exceptions that is read again has a gap.** "Clear the error, read the list, set the error" allows everything for a moment, at every sync. Keep the old state until the new one is complete, and only a worse one counts at once (found in CWG by a test that asked during the sync).
+- **"Running" in a database survives a restart, the job does not.** Turn such states into an error at the start.
+- **A loop in the background needs a `try` around every step.** An error ends an asyncio task without a word. The service goes on answering, but never looks at Stash again.
+- **SQLite's `LIKE` and `lower()` ignore capitals only from A to Z.** "über" does not find "Über", and a `%` typed by the user finds everything. Register a function with Python's `casefold()` and search with `instr()`.
+- **Models from Hugging Face:** take the address with the commit (`/resolve/<commit>/model.onnx`) and check size and SHA-256. Otherwise the file can change below you.
 
 ## Testing (with a throwaway Stash, your real one stays untouched)
 
@@ -239,6 +246,7 @@ Notes from building the plugins in this repo against **Stash v0.32**. Where a no
 - **Stash remembers where a video was left.** Tests that play the same scenes influence each other: an 8 s long scene can be over at once. `sceneResetActivity(id, reset_resume: true)` before the test helps.
 - **Test what must never be shown.** Tag some items with the "leave out" tag, then ask every list and every picture address of the plugin for them, also directly by number. Caches are the usual gap.
 - **Rehearse an update with a copy of the real data.** Start the new version on another port, bound to 127.0.0.1, on a copy of the database, and only call functions that read. It showed two things a small test library had not: right after the start, the inbox counted all 260,000 old items as new, and a request that came in while the scanner was being put away got lost, because that takes much longer with a large library. Delete the copy afterwards.
+- **Random input finds what nobody thinks of.** Some thousand random choices against the real service, with a seed so that a failure can be repeated, found a crash with a text of asterisks, letters below one pixel and rounding errors in CWG, after all hand-made tests had passed.
 - **Clean up afterwards:** units, `/var/lib/<name>`, the test folder.
   - `pkill -f "<pattern>"` inside `wsl.exe -- bash -c '…'` also matches that bash (its command line contains the pattern) and kills it, so later commands in the same string never run. Stop the process in its own call, or use `pkill -f "^./stash"`.
 

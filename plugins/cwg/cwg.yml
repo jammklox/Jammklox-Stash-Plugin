@@ -1,0 +1,36 @@
+name: CWG - Caption and Wallpaper Generator
+description: Makes wallpapers and caption pictures from your own library. It cuts out people, crops, layers and recolors your pictures and sets text on them - no part of a picture is AI-generated. Suggestions by performer, body part, pose, tag and color scheme, an editor with layers, stored cutouts, a caption collection and a gallery. Runs on your own machine and needs the CWG service (one-time sudo bash setup.sh).
+version: 0.1.0
+url: https://github.com/jammklox/Jammklox-Stash-Plugin
+
+exec:                                  # the service asks Stash to put a finished picture into one of its folders
+  - python
+  - "{pluginDir}/task.py"
+
+interface: raw
+errLog: info
+
+settings:
+  servicePort:
+    displayName: Service port
+    description: Port of the CWG service (setup.sh --port). 0 or empty uses 9994.
+    type: NUMBER
+  serviceUrl:
+    displayName: Service address (optional)
+    description: Only needed if the service runs behind a reverse proxy, e.g. https://stash.example.org/cwg. Empty uses the same host as Stash with the port above.
+    type: STRING
+
+ui:
+  javascript:
+    - ui/create.js
+    - ui/editor.js
+    - ui/cuts.js
+    - ui/captions.js
+    - ui/gallery.js
+    - ui/cwg.js
+  css:
+    - ui/cwg.css
+  csp:
+    connect-src:
+      - "http://*:9994"
+      - "https://*:9994"
