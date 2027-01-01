@@ -37,7 +37,7 @@ window.CwgParts.captions = function (kit) {
       return row(c.key, T(c.name, c.name_de), c.n, h("button", { type: "button", class: "cwg-b link", title: T("Name and style", "Name und Stil"), "aria-label": T("Name and style", "Name und Stil"), onclick: function () { style(c); } }, kit.icon("Pen", "✎")));
     }), h("button", { class: "cwg-b link", onclick: function () {
       var i = h("input", { class: "cwg-in full", "data-focus": "1", maxlength: 60, placeholder: T("Name of the category", "Name der Kategorie"), onkeydown: function (e) { if (e.key === "Enter") ok(); } });
-      async function ok() { if (!i.value.trim()) return i.focus(); var r = await call("cat", { name: i.value }); if (!r) return; d.close(); var c = r.cats.find(function (x) { return x.name.toLowerCase() === i.value.trim().toLowerCase(); }); if (c) choose(c.key); }
+      var ok = kit.once(async function () { if (!i.value.trim()) return i.focus(); var r = await call("cat", { name: i.value }); if (!r) return; d.close(); var c = r.cats.find(function (x) { return x.name.toLowerCase() === i.value.trim().toLowerCase(); }); if (c) choose(c.key); });
       var d = kit.dialog(h("div", { class: "cwg-box" }, h("h3", null, T("New category", "Neue Kategorie")), i, h("div", { class: "cwg-end" }, h("button", { class: "cwg-b main", onclick: ok }, T("Create", "Anlegen")), h("button", { class: "cwg-b", onclick: function () { d.close(); } }, T("Cancel", "Abbrechen")))));
     } }, T("+ category", "+ Kategorie"))]);
   }
@@ -81,10 +81,10 @@ window.CwgParts.captions = function (kit) {
   function askIdeas() {
     if (!ready()) return;
     var cat = F.cat || (cats()[0] || {}).key, wish = h("textarea", { class: "cwg-in full", rows: 2, maxlength: 800, "data-focus": "1", value: W.wish, placeholder: T("For example: about relaxing after work, a bit ironic", "Zum Beispiel: über Entspannen nach der Arbeit, etwas ironisch") });
-    async function ok() {
+    var ok = kit.once(async function () {
       W.wish = wish.value.trim(); kit.store("write", W);
       try { var j = await kit.api("write", Object.assign({ cat: cat }, W)); d.close(); if (S.tab !== "captions") kit.go("captions"); follow(j); } catch (e) { kit.oops(e); }
-    }
+    });
     var d = kit.dialog(h("div", { class: "cwg-box" }, h("h3", null, T("Ideas from the language model", "Ideen vom Sprachmodell")), kit.field(T("Category", "Kategorie"), catSelect(cat, function (v) { cat = v; })), kit.field(T("What should they be like?", "Wie sollen sie sein?"), wish),
       h("div", { class: "cwg-row" }, kit.field(T("Language", "Sprache"), langs(function (v) { W.lang = v; })), kit.field(T("Length", "Länge"), kit.chips(kit.named("length", S.lists.lengths), [W.length], function (v) { W.length = v[0]; }, { one: true, must: true, cls: "seg" }))),
       kit.slider(T("How many", "Wie viele"), W.n, 1, 40, 1, function (v) { W.n = v; }), kit.check(T("like my own texts in this category", "wie meine eigenen Texte in dieser Kategorie"), W.like, function (v) { W.like = v; }, T("The model sees a few of them, favorites first.", "Das Modell sieht ein paar davon, Favoriten zuerst.")),
@@ -135,13 +135,13 @@ window.CwgParts.captions = function (kit) {
     var b = c || from, x = { text: b ? b.text : "", cat: b ? b.cat : F.cat || "own", tags: b ? b.tags.join(", ") : "", fav: !!(c && c.fav) }, show = h("div", { class: "cwg-capshow" }), other = S.st.settings.writer.on ? versions(function () { return x.text; }, function (t) { x.text = ta.value = t; look(); }) : null;
     function look() { kit.clear(show).appendChild(kit.caption(x.text || " ")); }
     var ta = h("textarea", { class: "cwg-in full", rows: 8, "data-focus": "1", maxlength: 4000, value: x.text, oninput: function () { x.text = ta.value; look(); } });
-    async function ok() {
+    var ok = kit.once(async function () {
       var tags = x.tags.split(",").map(function (t) { return t.trim(); }).filter(Boolean);
       var r = await call(c ? "caption_change" : "caption_add", c ? { i: c.id, text: x.text, cat: x.cat, tags: tags, fav: x.fav } : { rows: [{ text: x.text, cat: x.cat, tags: tags, fav: x.fav }] }, null);
       if (!r) return;
       if (from) decide({ drop: [from.id] });
       kit.say(r.there ? T("This text is already there.", "Diesen Text gibt es schon.") : T("Saved.", "Gespeichert.")); d.close();
-    }
+    });
     look();
     var d = kit.dialog(h("div", { class: "cwg-box wide" }, h("h3", null, c ? T("Edit text", "Text bearbeiten") : T("New text", "Neuer Text")), h("div", { class: "cwg-two" }, h("div", null, ta, other && other.el, help()), show),
       h("div", { class: "cwg-two" }, kit.field(T("Category", "Kategorie"), catSelect(x.cat, function (v) { x.cat = v; })), kit.field(T("Tags, with commas", "Tags, mit Kommas"), h("input", { class: "cwg-in full", value: x.tags, oninput: function (e) { x.tags = e.target.value; } }))),
@@ -178,10 +178,10 @@ window.CwgParts.captions = function (kit) {
       ta = h("textarea", { class: "cwg-in full", rows: 8, "data-focus": "1", oninput: function () { x.data = ta.value; x.name = which.textContent = ""; check(); }, ondragover: function (e) { e.preventDefault(); }, ondrop: function (e) { if (e.dataTransfer.files.length) { e.preventDefault(); read(e.dataTransfer.files[0]); } } }),
       h("div", { class: "cwg-row" }, h("button", { class: "cwg-b", onclick: function () { file.click(); } }, T("Choose a file", "Datei wählen")), file, which),
       kit.field(T("Category, if the text names none", "Kategorie, wenn der Text keine nennt"), catSelect(x.cat, function (v) { x.cat = v; check(); })), out,
-      h("div", { class: "cwg-end" }, go = h("button", { class: "cwg-b main", disabled: true, onclick: async function () {
+      h("div", { class: "cwg-end" }, go = h("button", { class: "cwg-b main", disabled: true, onclick: kit.once(async function () {
         var r = await call("caption_add", x);
         if (r) { d.close(); kit.say(T(num(r.added) + " added", num(r.added) + " hinzugefügt") + (r.there ? T(", " + num(r.there) + " were already there", ", " + num(r.there) + " gab es schon") : "") + (r.refused ? T(", " + num(r.refused) + " refused (empty, too long, or about minors)", ", " + num(r.refused) + " abgelehnt (leer, zu lang oder über Minderjährige)") : "") + "."); }
-      } }, T("Import", "Übernehmen")), h("button", { class: "cwg-b", onclick: function () { d.close(); } }, T("Cancel", "Abbrechen")))));
+      }) }, T("Import", "Übernehmen")), h("button", { class: "cwg-b", onclick: function () { d.close(); } }, T("Cancel", "Abbrechen")))));
   }
   async function bringOut(kind) {
     kit.closePop();

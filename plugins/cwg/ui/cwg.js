@@ -62,6 +62,16 @@
     return null;
   }
   function debounce(fn, ms) { var t; return function () { var a = arguments; clearTimeout(t); t = setTimeout(function () { fn.apply(null, a); }, ms); }; }
+  /* For work that stores something: a double click must not store it twice. Who asks again meanwhile gets the answer of the first call.
+     fn is async. Its first argument says what it is about, for example a design: others can be worked on at the same time. */
+  function once(fn) {
+    var now = new Map();
+    return function (what) {
+      var key = what instanceof Event ? null : what;
+      if (!now.has(key)) now.set(key, fn.apply(null, arguments).finally(function () { now.delete(key); }));
+      return now.get(key);
+    };
+  }
   function copy(x) { return JSON.parse(JSON.stringify(x)); }
   function clamp(v, lo, hi) { return Math.min(hi, Math.max(lo, v)); }
 
@@ -533,14 +543,18 @@
     render();
   }
 
+  var held = null;                                         // the key that did something last, until another one is pressed
   function onKey(e) {
     var t = e.target, k = e.key.toLowerCase(), top = S.dialogs[S.dialogs.length - 1], part = parts[S.tab], fn = top ? top.key : !S.gate && part && part.key;
+    if (!e.repeat) held = null;
+    else if (held === k && !/^(arrow.*|page.*|[-+])$/.test(k) && !((e.ctrlKey || e.metaKey) && /^[zy]$/.test(k))) { e.preventDefault(); e.stopImmediatePropagation(); return; }      // held down: moving, sizes and undo go on, everything else happens once
     var typing = t && (/^(SELECT|TEXTAREA)$/.test(t.tagName) || t.tagName === "INPUT" && !/^(range|checkbox|color)$/.test(t.type));
     if (t && t.getAttribute && t.getAttribute("aria-expanded") === "true" && typing) return;          // an open list deals with its keys itself
     if (k === "escape") {
       if (S.pop) closePop();
       else if (typing) t.blur();
       else if (!(fn && fn("escape", e)) && top) top.close();
+      held = k;
       e.stopImmediatePropagation();
       return;
     }
@@ -548,7 +562,7 @@
     if (typing && !((e.ctrlKey || e.metaKey) && k === "s")) return;
     if ((k === "enter" || k === " ") && !S.mouse && t && /^(BUTTON|A|SUMMARY)$/.test(t.tagName)) return;          // a button chosen with the keyboard does its own thing; one that was clicked does not take the keys
     if (t && t.type === "range" && /^arrow/.test(k)) return;
-    if (fn && fn(k, e)) { e.preventDefault(); e.stopImmediatePropagation(); }
+    if (fn && fn(k, e)) { held = k; e.preventDefault(); e.stopImmediatePropagation(); }
     else if (!e.ctrlKey && !e.metaKey && !e.altKey && k.length === 1) e.stopImmediatePropagation();    // Stash's own one-letter keys would leave this page
   }
   function onDown(e) { S.mouse = true; if (S.pop && !S.pop.contains(e.target) && !S.pop._at.contains(e.target)) closePop(); }
@@ -562,7 +576,7 @@
 
   /* What the files of the tabs get to work with. */
   var kit = {
-    S: S, h: h, add: add, clear: clear, icon: icon, svg: svg, T: T, num: num, many: many, dur: dur, bytes: bytes, store: store, debounce: debounce, copy: copy, clamp: clamp, api: api, url: url, name: name, named: named, catName: catName, small: small,
+    S: S, h: h, add: add, clear: clear, icon: icon, svg: svg, T: T, num: num, many: many, dur: dur, bytes: bytes, store: store, debounce: debounce, once: once, copy: copy, clamp: clamp, api: api, url: url, name: name, named: named, catName: catName, small: small,
     say: say, oops: oops, set: set, lists: lists, dialog: dialog, ask: ask, pop: pop, closePop: closePop, select: select, field: field, check: check, slider: slider, pct: pct, chips: chips, color: color, fontField: fontField,
     picker: picker, findPeople: findPeople, findTags: findTags, thumb: thumb, still: still, mug: mug, chosen: chosen, whoField: whoField, tagField: tagField, download: download, caption: caption, render: render, foot: foot, go: go, tick: tick,
     wait: wait, clip: clip, base: base, pointName: pointName

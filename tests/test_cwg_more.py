@@ -606,6 +606,7 @@ def test_films():
             r = svc_recipe(svc, photo(1), body(2, x=0.05), words("Hello *there*", x=0.5, w=0.45, y=0.3, h=0.3, plate="box"), w=700, h=451)
             n = svc.keep(r)
             code, job, _ = await ask("film_make", {"d": n, "way": "drift", "seconds": 3, "short": 300, "k": 1})
+            assert (await ask("film_make", {"d": n, "way": "drift", "seconds": 3, "short": 300, "k": 1, "title": "Twice"}))[1]["id"] == job["id"], "a double click makes one film"
             out = await finished(svc, job)
             assert code == 200 and out["state"] == "done", out
             f = (await ask("films", {}))[1]["films"]
@@ -621,7 +622,11 @@ def test_films():
             assert code == 200 and head["Content-Type"] == "image/jpeg" and np.abs(np.asarray(Image.open(io.BytesIO(data)), int) - still).mean() < 12, "its first picture"
             # a story: three designs, one of them in another shape
             ids = [(await ask("save", {"recipe": recipe(photo(k), words(t), w=w, h=h)}))[1]["i"] for k, t, w, h in ((3, "One", 800, 600), (5, "Two words", 800, 600), (7, "And the end of it", 600, 900))]
-            out = await finished(svc, (await ask("film_make", {"ids": ids, "play": {"speed": 4, "fade": "fade"}, "short": 240, "title": "Night"}))[1])
+            q = {"ids": ids, "play": {"speed": 4, "fade": "fade"}, "short": 240, "title": "Night"}
+            job, same, other = [(await ask("film_make", x))[1] for x in (q, q, dict(q, short=300))]
+            assert same["id"] == job["id"] != other["id"]
+            await ask("job_stop", {"i": other["id"]})
+            out = await finished(svc, job)
             assert out["state"] == "done", out
             w, h, _, frames, pics, _ = facts(svc.films.file(out["result"]["film"]))
             secs = [motion.reading(t) / 4 for t in ("One", "Two words", "And the end of it")]
@@ -952,6 +957,14 @@ def test_jobs():
         await asyncio.sleep(0.05)
         j.start("z", bad)
         assert len(j.all) < 60
+        # the same work a second time, for example after a double click: only while nobody does it
+        k = j.start("x", slow, "k", "sign")
+        assert j.start("x", slow, "again", "sign") is k and j.start("x", slow, "other", "another sign") is not k and j.start("y", slow, "other line", "sign") is not k and j.start("x", slow, "k") is not k
+        j.stop(k.id)
+        n = j.start("x", slow, "n", "sign")
+        assert n is not k, "the first one was stopped"
+        await n.task
+        assert n.state == "done" and j.start("x", slow, "n", "sign") is not n
         k = j.start("x", slow, "k")
         await j.end()
         assert k.state == "stopped"

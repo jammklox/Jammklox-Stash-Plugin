@@ -274,11 +274,11 @@ window.CwgParts.create = function (kit) {
       h("p", { class: "cwg-dim" }, T("CWG measures colors, light, grain and frame. Nothing of the picture itself is used, and a file is not stored.", "CWG misst Farben, Licht, Korn und Rahmen. Vom Bild selbst wird nichts verwendet, und eine Datei wird nicht gespeichert.")),
       h("div", { class: "cwg-row" }, h("button", { class: "cwg-b", onclick: function () { kit.parts.cuts.choosePicture(function (a) { look({ pic: a.id }, kit.thumb(a.id)); }, C.from[0].perfs); } }, T("From the library …", "Aus der Bibliothek …")), h("button", { class: "cwg-b", "data-focus": "1", onclick: function () { file.click(); } }, T("A file …", "Eine Datei …")), file,
         h("span", { class: "cwg-dim" }, T("or drop it here, or paste it (Ctrl+V)", "oder hierher ziehen, oder einfügen (Strg+V)"))), out,
-      h("div", { class: "cwg-end" }, ok = h("button", { class: "cwg-b main", disabled: true, onclick: async function () {
+      h("div", { class: "cwg-end" }, ok = h("button", { class: "cwg-b main", disabled: true, onclick: kit.once(async function () {
         var i = await keepStyle({ name: n.value.trim() || T("Style ", "Stil ") + ((S.lists.manners || []).length + 1), style: Object.assign({}, style, { use: use }) });
         if (i === null) return;
         C.manner = i; changed(); d.close(); drawPanel(); fresh();
-      } }, T("Use this style", "Diesen Stil verwenden")), h("button", { class: "cwg-b", onclick: function () { d.close(); } }, T("Cancel", "Abbrechen")))), { onclose: function () { document.removeEventListener("paste", paste); } });
+      }) }, T("Use this style", "Diesen Stil verwenden")), h("button", { class: "cwg-b", onclick: function () { d.close(); } }, T("Cancel", "Abbrechen")))), { onclose: function () { document.removeEventListener("paste", paste); } });
     document.addEventListener("paste", paste);
   }
 
@@ -389,14 +389,14 @@ window.CwgParts.create = function (kit) {
     v = x.vote === v ? null : v;
     try { await kit.api("vote", { recipe: x.recipe, up: v }); x.vote = v; marks(x); } catch (e) { kit.oops(e); }
   }
-  async function keepIt(x) {
+  var keepIt = kit.once(async function (x) {
     try {
       if (x.saved) { await kit.api("delete", { ids: [x.saved], undo: true }); x.saved = null; kit.say(T("Removed from the gallery.", "Aus der Galerie entfernt.")); }
       else { x.saved = (await kit.api("save", { recipe: x.recipe })).i; x.vote = null; kit.say(T("In the gallery.", "In der Galerie.")); }
       marks(x);
       return true;
     } catch (e) { kit.oops(e); return false; }
-  }
+  });
   function edit(x) { kit.parts.editor.open({ recipe: x.recipe, i: x.saved || null, title: "" }); }
   function vary(x) { G.ref = x; kit.closePop(); S.dialogs.slice().forEach(function (d) { d.close(); }); if (S.tab !== "create") { G.items = []; G.began = true; kit.go("create"); } fresh(); if (main) main.scrollTop = 0; }
   function reference() {
@@ -433,8 +433,8 @@ window.CwgParts.create = function (kit) {
           h("button", { class: "cwg-b", title: "Esc", onclick: function () { d.close(); } }, "✕")))]);
     }
     draw();
-    d = kit.dialog(box, { cls: "full", key: function (k) {
-      if (k === "arrowright") step(1); else if (k === "arrowleft") step(-1); else if (k === "s") keepIt(x).then(draw); else if (k === "e") { d.close(); edit(x); } else if (k === "v") vary(x); else if (k === "d") kit.download(kit.url("file", { d: x.d })); else if (k === "+") think("like"); else if (k === "-") think("dislike"); else return false;
+    d = kit.dialog(box, { cls: "full", key: function (k, e) {
+      if (k === "arrowright") step(1); else if (k === "arrowleft") step(-1); else if (k === "s") keepIt(x).then(draw); else if (k === "e") { d.close(); edit(x); } else if (k === "v") vary(x); else if (k === "d") kit.download(kit.url("file", { d: x.d })); else if (k === "+" || k === "-") { if (!e.repeat) think(k === "+" ? "like" : "dislike"); } else return false;
       return true;
     } });
   }

@@ -100,7 +100,7 @@ class Films:
                 for x in p:
                     yield {"x": x.x, "y": x.y, "w": x.im.width, "h": x.im.height, "mode": x.im.mode, "deep": x.deep, "still": x.still}, x.im.tobytes()
             return await self._write(job, dict(h, kind="planes", n=len(p)), parts(), title, "wallpaper", R.everybody(r), W, H, h["seconds"])
-        return self.jobs.start("film", work, title)
+        return self.jobs.start("film", work, title, json.dumps([r, h, W, H], sort_keys=True))
 
     def tell(self, recipes, q, title=""):
         """Starts the film of a story. recipes: in their order. q: short, shape (width by height), speed, fade, move"""
@@ -125,7 +125,7 @@ class Films:
                     yield {}, await asyncio.to_thread(encode, im, "jpeg", 96)
             head = {"kind": "slides", "n": len(recipes), "seconds": secs, "fade": 0 if q.get("fade") == "cut" else 0.7, "zoom": 0.045 if q.get("move", True) else 0}
             return await self._write(job, head, parts(), title, "story", ids, W, H, sum(secs))
-        return self.jobs.start("film", work, title)
+        return self.jobs.start("film", work, title, json.dumps([recipes, secs, q.get("fade"), q.get("move", True), W, H], sort_keys=True))
 
     async def _write(self, job, head, parts, title, kind, ids, W, H, seconds):
         """Gives the planes or pictures to filmer.py and waits until the film is there."""

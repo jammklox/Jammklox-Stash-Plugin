@@ -39,16 +39,20 @@ window.CwgParts.editor = function (kit) {
     if (typeof sel === "number" && !E.recipe.layers[sel]) sel = "all";
     keep(); fit(); about(); drawList(); drawProps(); frame(); paint(); kit.foot();
   }
-  async function save(asCopy) {
+  /* What was changed or opened while it was being saved does not count as saved. */
+  var save = kit.once(async function (asCopy) {
+    var x = E, was = last, title = E.title, i = asCopy ? null : E.i, r;
     try {
-      var r = await kit.api("save", { recipe: E.recipe, title: E.title, i: asCopy ? null : E.i });
-      E.i = r.i; E.dirty = false; keep(); kit.foot(); kit.say(T("Saved in the gallery.", "In der Galerie gespeichert."));
+      try { r = await kit.api("save", { recipe: x.recipe, title: title, i: i }); } catch (e) {
+        if (!i || !/no longer exists/.test(e.message)) throw e;
+        r = await kit.api("save", { recipe: x.recipe, title: title, i: null });               // deleted in the gallery meanwhile: saved as a new one
+      }
+      x.i = r.i;
+      if (E === x) { x.dirty = last !== was || x.title !== title; keep(); kit.foot(); }
+      kit.say(T("Saved in the gallery.", "In der Galerie gespeichert."));
       return true;
-    } catch (e) {
-      if (/no longer exists/.test(e.message) && E.i) { E.i = null; return save(); }         // deleted in the gallery meanwhile: saved as a new one
-      kit.oops(e); return false;
-    }
-  }
+    } catch (e) { kit.oops(e); return false; }
+  });
   async function toStash() {
     if (!kit.parts.gallery.ready() || (E.dirty || !E.i) && !await save()) return;
     kit.parts.gallery.add([E.i]);

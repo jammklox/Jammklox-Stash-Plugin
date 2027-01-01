@@ -117,7 +117,7 @@ The script for Windows runs with `conhost.exe --headless`, otherwise a window fl
 
 ## Work in the background
 
-`Jobs` has one line per kind (film, mosaic, texts), so a film does not hold up a mosaic. `job.step()` raises `Stopped` when nobody wants the result any more; call it often. The page asks `job` while it waits, and `state` names everything that is running.
+`Jobs` has one line per kind (film, mosaic, texts), so a film does not hold up a mosaic. `job.step()` raises `Stopped` when nobody wants the result any more; call it often. The page asks `job` while it waits, and `state` names everything that is running. `start(…, sign)` does not begin work with the same sign a second time while it waits or runs, so a double click makes one film.
 
 ## Drawing: small traps
 
@@ -134,6 +134,8 @@ The script for Windows runs with `conhost.exe --headless`, otherwise a window fl
 - The editor changes the recipe at once, moves the frame right away, and asks for a small picture while something moves and a large one afterwards.
 - `S.st` (the state with the settings) is replaced every five seconds. Never keep an element or a loaded picture on one of its objects; use a map with the key instead.
 - A dialog takes the focus and gives it back. Otherwise the space bar presses the button behind it once more.
+- What stores something goes through `kit.once`: a second click while the first one is being stored gets the same answer. In the cutout window `waiting`, `looking` and `saving` lock the tools. A key that is held down acts once; only moving, sizes and undo repeat (`onKey`).
+- The editor compares before it takes a design for saved: what was changed while the answer was on its way is still "not saved".
 
 ## Speed
 

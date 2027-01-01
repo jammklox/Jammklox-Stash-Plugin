@@ -34,7 +34,7 @@ window.CwgParts.daily = function (kit) {
     load();
   }
   async function vote(s, v) { var x = now[s.key]; v = x.vote === v ? null : v; try { await kit.api("vote", { recipe: x.recipe, up: v }); x.vote = v; paint(s); } catch (e) { kit.oops(e); } }
-  async function keep(s) { var x = now[s.key]; try { x.saved = (await kit.api("save", { recipe: x.recipe, title: "" })).i; kit.say(T("In the gallery.", "In der Galerie.")); paint(s); } catch (e) { kit.oops(e); } }
+  var keep = kit.once(async function (s) { var x = now[s.key]; try { x.saved = (await kit.api("save", { recipe: x.recipe, title: "" })).i; kit.say(T("In the gallery.", "In der Galerie.")); paint(s); } catch (e) { kit.oops(e); } });
   function large(s) {
     var d = kit.dialog(h("div", { class: "cwg-view" }, h("div", { class: "pic" }, h("img", { src: kit.url("today", { screen: s.key, w: 2400, v: now[s.key].at }), alt: "" })), h("div", { class: "cwg-foot" }, h("button", { class: "cwg-b", title: "Esc", onclick: function () { d.close(); } }, "✕"), h("span", { class: "far cwg-dim" }, s.name + " · " + s.w + " × " + s.h))), { cls: "full" });
   }

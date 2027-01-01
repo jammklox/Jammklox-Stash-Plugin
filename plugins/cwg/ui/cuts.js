@@ -38,9 +38,9 @@ window.CwgParts.cuts = function (kit) {
     var n = h("span", { class: "cwg-dim" }), list = endless(function (skip) {
       return kit.api("pics", { q: kit.parts.create.plain(ask.row), sort: ask.sort, seed: ask.seed, n: 60, skip: skip }).then(function (r) { return { n: r.n, step: 60, list: r.pics }; });
     }, function (p) {
-      return h("button", { type: "button", class: "cwg-thumb", title: p.w + " × " + p.h + (p.perfs.length ? " · " + p.perfs.map(function (x) { return x.name; }).join(", ") : ""), onclick: async function () {
+      return h("button", { type: "button", class: "cwg-thumb", title: p.w + " × " + p.h + (p.perfs.length ? " · " + p.perfs.map(function (x) { return x.name; }).join(", ") : ""), onclick: kit.once(async function () {
         try { var a = (await kit.api("about", { ids: [p.id] })).pics[0]; if (!a) throw new Error(T("This picture may not be used any more.", "Dieses Bild darf nicht mehr verwendet werden.")); d.close(); got(a); } catch (e) { kit.oops(e); }
-      } }, kit.still(p.id), p.cuts > 0 && h("small", { title: T("has cutouts", "hat Freisteller") }, kit.icon("User", "✂")));
+      }) }, kit.still(p.id), p.cuts > 0 && h("small", { title: T("has cutouts", "hat Freisteller") }, kit.icon("User", "✂")));
     }, T("No picture fits.", "Kein Bild passt."));
     var again = kit.debounce(function () { list.again(); }, 350);
     var d = kit.dialog(h("div", { class: "cwg-box wide" }, h("div", { class: "cwg-row" }, h("h3", { class: "grow" }, T("Choose a picture", "Bild wählen")), n,
@@ -68,7 +68,7 @@ window.CwgParts.cuts = function (kit) {
   function rough(q, list) { return kit.check(T("also unclean ones", "auch unsaubere"), q.rough, function (v) { q.rough = v; list.again(); }, T("Cutouts of people who are partly hidden behind others, or with frayed edges. The generator does not use them.", "Freisteller von Personen, die teils hinter anderen stehen, oder mit ausgefransten Rändern. Der Generator nimmt sie nicht.")); }
   /* got(cutout, about the picture). pic: only from this one. */
   function chooseCut(got, pic, perfs) {
-    async function take(c) { try { var a = (await kit.api("about", { ids: [c.pic] })).pics[0]; if (!a) throw new Error(T("This picture may not be used any more.", "Dieses Bild darf nicht mehr verwendet werden.")); d.close(); got(c, a); } catch (e) { kit.oops(e); } }
+    var take = kit.once(async function (c) { try { var a = (await kit.api("about", { ids: [c.pic] })).pics[0]; if (!a) throw new Error(T("This picture may not be used any more.", "Dieses Bild darf nicht mehr verwendet werden.")); d.close(); got(c, a); } catch (e) { kit.oops(e); } });
     var d, mine = (perfs || []).slice(0, 3).map(function (p) { return { id: p.id, name: p.name, face: p.face }; });
     if (pic) {
       var box = h("div", { class: "cwg-thumbs cut big" }, h("p", { class: "cwg-dim" }, T("Looking for people, 2 to 3 seconds …", "Sucht Personen, 2 bis 3 Sekunden …")));
@@ -96,7 +96,7 @@ window.CwgParts.cuts = function (kit) {
      quick: one part from many pictures, {part, perf, box: where it is, n: how many there are, next(): the following picture} */
   function correct(pic, who, saved, use, quick) {
     var P = null, M = canvasOf(8, 8), F2 = canvasOf(8, 8), Q = canvasOf(8, 8), V = { k: 1, x: 0, y: 0 }, cuts = [], about = null, mode = who === null ? "find" : "add", r = 0.02, points = [], found = false, ground = "dim", past = [], dirty = false, finding = 0;
-    var eye = h("canvas", { class: "cwg-mask" }), tools = h("div", { class: "cwg-masktools" }), held = {}, hold = null, at = null, waiting = true, space = false;
+    var eye = h("canvas", { class: "cwg-mask" }), tools = h("div", { class: "cwg-masktools" }), held = {}, hold = null, at = null, waiting = true, looking = false, saving = false, space = false;      // waiting for a picture, looking for the outline at some clicks
     function canvasOf(w, t) { var c = document.createElement("canvas"); c.width = w; c.height = t; return c; }
     function ctx(c) { return c.getContext("2d", { willReadFrequently: c === M }); }
     var d = kit.dialog(h("div", { class: "cwg-maskbox" }, h("div", { class: "pic" }, eye), tools), { cls: "full", key: key, onclose: function () { window.removeEventListener("resize", fit); window.removeEventListener("keyup", release); P = null; if (quick && grid) kit.render(); } });
@@ -125,12 +125,12 @@ window.CwgParts.cuts = function (kit) {
       } catch (e) { d.close(); kit.oops(e); }
     }
     async function load(w) {
-      who = w; past = []; dirty = false; points = []; found = false;
+      who = w; past = []; dirty = false; points = []; found = looking = false; finding++;
       if (w === null) { ctx(M).clearRect(0, 0, M.width, M.height); mode = "find"; }
       else alpha(await bits("mask", { pic: pic, who: w, v: (cuts.find(function (c) { return c.who === w; }) || {}).rev || 0 }), M);
       side(); draw();
     }
-    function other(w) { if (!dirty) return load(w).catch(kit.oops); kit.ask(T("Leave without saving?", "Ohne Speichern weiter?"), null, T("Discard", "Verwerfen"), function () { load(w).catch(kit.oops); }, true); }
+    function other(w) { if (saving) return; if (!dirty) return load(w).catch(kit.oops); kit.ask(T("Leave without saving?", "Ohne Speichern weiter?"), null, T("Discard", "Verwerfen"), function () { load(w).catch(kit.oops); }, true); }
 
     /* The place where the part should be, large. */
     function near() {
@@ -140,14 +140,15 @@ window.CwgParts.cuts = function (kit) {
       V.x = eye.width / 2 - (b[0] + b[2]) / 2 * P.width * V.k; V.y = eye.height / 2 - (b[1] + b[3]) / 2 * P.height * V.k;
     }
     async function onward() {
+      if (waiting || saving) return;
       waiting = true; side();
       try { var n = await quick.next(pic); } catch (e) { d.close(); return kit.oops(e); }
       if (!P) return;                                      // closed meanwhile
       if (!n) { d.close(); return kit.say(T("There are no more pictures for this choice.", "Für diese Auswahl gibt es keine weiteren Bilder.")); }
-      pic = n.pic; quick.box = n.box; quick.perf = n.perf; chosenPerf = null; finding++; points = []; found = dirty = false;
+      pic = n.pic; quick.box = n.box; quick.perf = n.perf; chosenPerf = null; finding++; points = []; found = looking = dirty = false;
       start();
     }
-    async function take() { if (waiting) return; if (found) merge("more"); if (dirty && await save()) onward(); }
+    async function take() { if (waiting || looking || saving) return; if (found) merge("more"); if (dirty && await save()) onward(); }
 
     // ---- picture
     function fit() {
@@ -194,7 +195,7 @@ window.CwgParts.cuts = function (kit) {
     eye.addEventListener("contextmenu", function (e) { e.preventDefault(); });
     eye.addEventListener("wheel", function (e) { e.preventDefault(); var b = eye.getBoundingClientRect(), q = eye.width / b.width; zoom(Math.exp(-e.deltaY * 0.0015), (e.clientX - b.left) * q, (e.clientY - b.top) * q); }, { passive: false });
     eye.addEventListener("pointerdown", function (e) {
-      if (!P) return;
+      if (!P || waiting || saving) return;
       eye.setPointerCapture(e.pointerId); held[e.pointerId] = [e.clientX, e.clientY]; e.preventDefault();
       if (Object.keys(held).length === 2) { if (hold && hold.paint) undo(); hold = { two: true }; return; }              // two fingers: move and zoom
       if (e.button === 1 || space || e.button === 2 && mode !== "find") { hold = { move: true }; return; }
@@ -226,14 +227,16 @@ window.CwgParts.cuts = function (kit) {
     // ---- what belongs to some clicks
     async function find() {
       var my = ++finding;
+      looking = points.length > 0 || !!(quick && quick.box && !dirty);
+      if (!looking) found = false;
       side(); draw();
-      if (!points.length && !(quick && quick.box && !dirty)) { found = false; side(); return draw(); }
+      if (!looking) return;
       try {
         var b = await createImageBitmap((await kit.api("click", { pic: pic, points: points, box: quick && quick.box || undefined }, true)).blob);
         if (my !== finding || !P) return;
         alpha(b, F2); found = true;
-      } catch (e) { points.pop(); kit.oops(e); }
-      side(); draw();
+      } catch (e) { if (my !== finding) return; points.pop(); kit.oops(e); }
+      looking = false; side(); draw();
     }
     function merge(how) {
       var g = ctx(M);
@@ -246,13 +249,15 @@ window.CwgParts.cuts = function (kit) {
 
     // ---- saving
     async function save() {
+      if (saving) return false;
+      saving = true; hold = null; side();                  // a stroke ends here: the rest of it would be lost
       try {
         var r1 = await kit.api("cut_save", { pic: pic, who: who, mask: M.toDataURL("image/png"), perf: person(), part: who === null || who > ALL ? part() : undefined });
         chosenPart = null;
-        cuts = r1.cuts; who = r1.who; dirty = false; past = []; side();
+        cuts = r1.cuts; who = r1.who; dirty = false; past = [];
         if (!quick) { kit.say(T("Saved.", "Gespeichert.")); told(); }
         return true;
-      } catch (e) { kit.oops(e); return false; }
+      } catch (e) { kit.oops(e); return false; } finally { saving = false; side(); }
     }
     var chosenPerf = null, chosenPart = null;
     function person() { if (chosenPerf !== null) return chosenPerf; var c = cuts.find(function (x) { return x.who === who; }); return c ? c.perf : quick && quick.perf || (about && about.perfs.length === 1 ? about.perfs[0].id : 0); }
@@ -264,19 +269,19 @@ window.CwgParts.cuts = function (kit) {
       var c = cuts.find(function (x) { return x.who === who; });
       kit.clear(tools);
       if (quick) return kit.add(tools, [h("div", { class: "cwg-row" }, h("h3", { class: "grow" }, T("Collect: ", "Sammeln: ") + kit.name("part", quick.part)), h("button", { class: "cwg-b", title: "Esc", onclick: leave }, "✕")), h("p", { class: "cwg-dim" }, T("So far: ", "Bisher: ") + num(quick.n) + (about && about.perfs.length ? " · " + about.perfs.map(function (p) { return p.name; }).join(", ") : "")),
-        waiting ? h("p", { class: "cwg-dim" }, T("The next picture …", "Das nächste Bild …")) : [h("p", null, found ? T("The blue area is the suggestion. Is it right?", "Die blaue Fläche ist der Vorschlag. Stimmt sie?") : dirty ? T("Correct it with the brush, or save it.", "Bessere mit dem Pinsel nach oder speichere.") : points.length || quick.box ? T("Looking for the outline …", "Sucht den Umriss …") : T("Click on it in the picture.", "Klicke es im Bild an.")),
+        waiting ? h("p", { class: "cwg-dim" }, T("The next picture …", "Das nächste Bild …")) : [h("p", null, looking ? T("Looking for the outline …", "Sucht den Umriss …") : found ? T("The blue area is the suggestion. Is it right?", "Die blaue Fläche ist der Vorschlag. Stimmt sie?") : dirty ? T("Correct it with the brush, or save it.", "Bessere mit dem Pinsel nach oder speichere.") : T("Click on it in the picture.", "Klicke es im Bild an.")),
           h("p", { class: "cwg-dim cwg-tip" }, T("Click: this belongs to it. Right click (or Alt): this does not. Wheel: zoom.", "Klick: Das gehört dazu. Rechtsklick (oder Alt): Das nicht. Mausrad: Zoom.")),
           kit.chips([["find", [T("By clicks", "Per Klick"), h("kbd", null, "3")]], ["add", [T("Add", "Dazu"), h("kbd", null, "1")]], ["cut", [T("Take away", "Weg"), h("kbd", null, "2")]]], [mode], function (v) { brush(v[0]); }, { one: true, must: true, cls: "seg" }), mode !== "find" && kit.slider(T("Brush", "Pinsel"), r, 0.003, 0.12, 0.001, function (v) { r = v; draw(); }, { show: function (v) { return Math.round(1000 * v) / 10 + " %"; } }),
           points.length > 0 && h("button", { class: "cwg-b link", onclick: function () { points.pop(); find(); } }, T("Last click back", "Letzten Klick zurück")), past.length > 0 && h("button", { class: "cwg-b link", onclick: undo }, T("Undo", "Rückgängig"))],
-        h("div", { class: "cwg-row last" }, h("button", { class: "cwg-b main", disabled: waiting || !found && !dirty, onclick: take }, T("Save, next", "Speichern, weiter"), h("kbd", null, "Enter")), h("button", { class: "cwg-b", disabled: waiting, onclick: onward }, T("Skip", "Überspringen"), h("kbd", null, "S")))]);
+        h("div", { class: "cwg-row last" }, h("button", { class: "cwg-b main", disabled: waiting || looking || saving || !found && !dirty, onclick: take }, T("Save, next", "Speichern, weiter"), h("kbd", null, "Enter")), h("button", { class: "cwg-b", disabled: waiting || saving, onclick: onward }, T("Skip", "Überspringen"), h("kbd", null, "S")))]);
       kit.add(tools, [h("div", { class: "cwg-row" }, h("h3", { class: "grow" }, c ? T("Correct the cutout", "Freisteller korrigieren") : T("New cutout", "Neuer Freisteller")), h("button", { class: "cwg-b", title: "Esc", onclick: leave }, "✕")),
         waiting && h("p", { class: "cwg-dim" }, T("Looking for people, 2 to 3 seconds …", "Sucht Personen, 2 bis 3 Sekunden …")),
         h("div", { class: "cwg-whos" }, cuts.map(function (x) { return h("button", { type: "button", class: x.who === who ? "on" : "", title: x.who === ALL ? T("Everybody together", "Alle zusammen") : "", onclick: function () { other(x.who); } }, sticker(x, 120)); }), h("button", { type: "button", class: who === null ? "on" : "", title: T("New cutout", "Neuer Freisteller"), onclick: function () { other(null); } }, "+")),
         kit.chips([["add", [T("Add", "Dazu"), h("kbd", null, "1")]], ["cut", [T("Take away", "Weg"), h("kbd", null, "2")]], ["find", [T("By clicks", "Per Klick"), h("kbd", null, "3")]]], [mode], function (v) { mode = v[0]; side(); draw(); }, { one: true, must: true, cls: "seg" }),
         mode !== "find" ? [kit.slider(T("Brush", "Pinsel"), r, 0.003, 0.12, 0.001, function (v) { r = v; draw(); }, { show: function (v) { return Math.round(1000 * v) / 10 + " %"; } }), h("p", { class: "cwg-dim cwg-tip" }, T("Wheel: zoom. Right button or space: move the picture.", "Mausrad: Zoom. Rechte Taste oder Leertaste: Bild verschieben."))]
           : [h("p", { class: "cwg-dim cwg-tip" }, T("Click what belongs to it, for example an arm or a shoe. Right click (or Alt): what does not.", "Klicke auf das, was dazugehört, zum Beispiel einen Arm oder Schuh. Rechtsklick (oder Alt): was nicht dazugehört.")),
-            points.length > 0 && h("div", { class: "cwg-row" }, h("button", { class: "cwg-b on", disabled: !found, onclick: function () { merge("more"); } }, T("Add to the cutout", "Zum Freisteller dazu")), h("button", { class: "cwg-b", disabled: !found, onclick: function () { merge("less"); } }, T("Take away from it", "Davon wegnehmen")),
-              h("button", { class: "cwg-b", disabled: !found, onclick: function () { merge("new"); } }, T("New cutout of it", "Neuer Freisteller daraus")), h("button", { class: "cwg-b link", onclick: function () { points.pop(); find(); } }, T("Last click back", "Letzten Klick zurück")))],
+            points.length > 0 && h("div", { class: "cwg-row" }, h("button", { class: "cwg-b on", disabled: !found || looking, onclick: function () { merge("more"); } }, T("Add to the cutout", "Zum Freisteller dazu")), h("button", { class: "cwg-b", disabled: !found || looking, onclick: function () { merge("less"); } }, T("Take away from it", "Davon wegnehmen")),
+              h("button", { class: "cwg-b", disabled: !found || looking, onclick: function () { merge("new"); } }, T("New cutout of it", "Neuer Freisteller daraus")), h("button", { class: "cwg-b link", onclick: function () { points.pop(); find(); } }, T("Last click back", "Letzten Klick zurück")))],
         kit.field(T("Show on", "Zeigen auf"), kit.chips([["dim", T("picture", "Bild")], ["#1fae54", T("green", "Grün")], ["#ffffff", T("white", "Weiß")], ["#000000", T("black", "Schwarz")]], [ground], function (v) { ground = v[0]; draw(); }, { one: true, must: true, cls: "tight" })),
         about && about.perfs.length > 0 && kit.field(T("Who is it?", "Wer ist es?"), kit.select(String(person()), [["0", T("not known", "nicht bekannt")]].concat(about.perfs.map(function (p) { return [String(p.id), p.name]; })), function (v) { chosenPerf = +v; if (c && !dirty) change("who", { perf: +v }).then(function () { chosenPerf = null; side(); }); })),
         (who === null || who > ALL) && kit.field(T("What does it show?", "Was zeigt er?"), partSelect(part(), function (v) { chosenPart = v; if (c && !dirty) change("part", { part: v }).then(function () { chosenPart = null; kit.tick(); side(); }); else side(); }, true)),
@@ -284,17 +289,17 @@ window.CwgParts.cuts = function (kit) {
           c && c.own && c.who < 100 && h("button", { class: "cwg-b", onclick: async function () { if (await change("back")) load(who).catch(kit.oops); } }, T("Back to the automatic one", "Zurück zum automatischen")),
           c && h("button", { class: "cwg-b danger", onclick: async function () { if (await change("hide")) load(cuts.length ? cuts[0].who : null).catch(kit.oops); } }, c.who < 100 ? T("Not good, never offer it", "Taugt nichts, nie anbieten") : T("Delete", "Löschen")),
           !cuts.some(function (x) { return x.own; }) && h("button", { class: "cwg-b link", onclick: async function () { try { cuts = (await kit.api("cuts", { pic: pic, again: true })).cuts; told(); load(cuts.length ? cuts[0].who : null).catch(kit.oops); } catch (e) { kit.oops(e); } } }, T("Look for people again", "Personen neu suchen"))),
-        h("div", { class: "cwg-row last" }, h("button", { class: "cwg-b main", disabled: !dirty && !use, onclick: async function () { if (dirty && !await save()) return; if (use) { var n = cuts.find(function (x) { return x.who === who; }); if (!n) return; d.close(); use(n); } } }, use ? T("Use it", "Verwenden") : T("Save", "Speichern"), h("kbd", null, "Ctrl+S")),
+        h("div", { class: "cwg-row last" }, h("button", { class: "cwg-b main", disabled: saving || !dirty && !use, onclick: async function () { if (dirty && !await save()) return; if (use) { var n = cuts.find(function (x) { return x.who === who; }); if (!n) return; d.close(); use(n); } } }, use ? T("Use it", "Verwenden") : T("Save", "Speichern"), h("kbd", null, "Ctrl+S")),
           !use && c && !dirty && kit.parts.editor.isOpen() && h("button", { class: "cwg-b", onclick: function () { d.close(); kit.parts.editor.add(c, about); } }, T("Into the open design", "Ins offene Design")))]);
     }
     function leave() { if (!dirty) return d.close(); kit.ask(T("Leave without saving?", "Ohne Speichern schließen?"), null, T("Discard", "Verwerfen"), d.close, true); }
     /* From clicks to the brush: what was found until now is what the brush works on. */
-    function brush(m) { if (quick && m !== "find" && found) merge("more"); mode = m; side(); draw(); }
+    function brush(m) { if (quick && m !== "find") { if (found) merge("more"); finding++; looking = false; points = []; } mode = m; side(); draw(); }
     function release(e) { if (e.key === " ") space = false; }
     function key(k, e) {
       if (k === "escape") { leave(); return true; }
-      if (quick && k === "enter") take(); else if (quick && k === "s" && !e.ctrlKey && !e.metaKey) { if (!waiting) onward(); }
-      else if ((e.ctrlKey || e.metaKey) && k === "s") { if (dirty && !quick) save(); } else if ((e.ctrlKey || e.metaKey) && k === "z") undo(); else if (e.ctrlKey || e.metaKey) return false;
+      if (quick && k === "enter") take(); else if (quick && k === "s" && !e.ctrlKey && !e.metaKey) onward();
+      else if ((e.ctrlKey || e.metaKey) && k === "s") { if (dirty && !quick) save(); } else if ((e.ctrlKey || e.metaKey) && k === "z") { if (!saving) undo(); } else if (e.ctrlKey || e.metaKey) return false;
       else if (k === " ") space = true; else if (k === "1" || k === "2" || k === "3") brush(["add", "cut", "find"][+k - 1]);
       else if (k === "+" || k === "-") { r = clamp(r * (k === "+" ? 1.25 : 0.8), 0.003, 0.12); side(); draw(); } else return false;
       return true;

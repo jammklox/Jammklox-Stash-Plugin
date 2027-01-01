@@ -31,7 +31,7 @@ window.CwgParts.gallery = function (kit) {
     order.sort(function (a, b) { return a.el.compareDocumentPosition(b.el) & 4 ? -1 : 1; });
     function step(n) { var i = order.indexOf(d); if (order.length > 1) { d = order[(i + n + order.length) % order.length]; draw(); } }
     async function edit() { try { var x = await open(d.id); dlg.close(); kit.parts.editor.open({ recipe: x.recipe, title: x.title, i: d.id }); } catch (e) { kit.oops(e); } }
-    async function more(what) { try { var x = await open(d.id), m = x.recipe.made || {}; if (!m.layout) return kit.say(T("This design was not made by the generator, so it has no variations.", "Dieses Design stammt nicht vom Generator und hat deshalb keine Varianten."), { bad: true }); if (what === "vary") { dlg.close(); kit.parts.create.vary(x); } else if (m.layout === "tiles") kit.say(T("There are no sets of a mosaic. “Variations” makes more of them.", "Von einem Mosaik gibt es keine Sets. „Varianten“ macht weitere.")); else kit.parts.create.set(x); } catch (e) { kit.oops(e); } }
+    var more = kit.once(async function (what) { try { var x = await open(d.id), m = x.recipe.made || {}; if (!m.layout) return kit.say(T("This design was not made by the generator, so it has no variations.", "Dieses Design stammt nicht vom Generator und hat deshalb keine Varianten."), { bad: true }); if (what === "vary") { dlg.close(); kit.parts.create.vary(x); } else if (m.layout === "tiles") kit.say(T("There are no sets of a mosaic. “Variations” makes more of them.", "Von einem Mosaik gibt es keine Sets. „Varianten“ macht weitere.")); else kit.parts.create.set(x); } catch (e) { kit.oops(e); } });
     function draw() {
       var t = h("input", { class: "cwg-in", value: d.title, placeholder: T("Title", "Titel"), "aria-label": T("Title", "Titel"), maxlength: 120, onchange: function () { d.title = t.value.trim(); d.el.querySelector(".nm").textContent = d.title || name(d); kit.api("change", { i: d.id, title: d.title }).catch(kit.oops); } });
       kit.clear(box);
@@ -92,7 +92,7 @@ window.CwgParts.gallery = function (kit) {
   function kind(g) { return g.kind === "story" ? T("Story", "Geschichte") : "Set"; }
   function long(g) { return g.designs.reduce(function (s, d) { return s + d.seconds; }, 0) / (g.play.speed || 1); }
   function zip(ids) { kit.download(kit.url("zip", { ids: ids.join(",") })); }
-  async function play(i) { try { var g = (await kit.api("groups", { i: i })).groups[0]; if (g) kit.parts.play.show(g); } catch (e) { kit.oops(e); } }
+  var play = kit.once(async function (i) { try { var g = (await kit.api("groups", { i: i })).groups[0]; if (g) kit.parts.play.show(g); } catch (e) { kit.oops(e); } });
   function setCard(g) {
     var ids = g.designs.map(function (d) { return d.id; });
     return h("div", { class: "cwg-card cwg-set" }, h("button", { type: "button", class: "cwg-covers", title: T("Play", "Abspielen"), "aria-label": T("Play", "Abspielen"), onclick: function () { kit.parts.play.show(g); } }, g.designs.slice(0, 4).map(function (d) { return h("img", { src: picture(d, 360), alt: "", loading: "lazy", draggable: "false", style: "flex-grow:" + d.w / d.h }); }), h("span", { class: "go" }, kit.icon("Play", "▶"))),
@@ -113,10 +113,10 @@ window.CwgParts.gallery = function (kit) {
             h("button", { type: "button", title: T("Further to the front", "Weiter nach vorne"), onclick: function () { put(i, i - 1); } }, "‹"), h("button", { type: "button", title: T("Further back", "Weiter nach hinten"), onclick: function () { put(i, i + 1); } }, "›"), h("button", { type: "button", title: T("Take out", "Herausnehmen"), onclick: function () { x.list.splice(i, 1); draw(); } }, "✕"))));
       });
     }
-    async function save() {
+    var save = kit.once(async function () {
       if (!x.list.length) return;
       try { var r = await kit.api("group", { i: g.id, ids: x.list.map(function (s) { return s.id; }), title: n.value.trim(), kind: x.kind, play: x.play }); d.close(); picked = []; F.view = "sets"; F.series = null; kit.render(); if (!g.id) kit.say(T("Saved.", "Gespeichert."), { act: [T("Play", "Abspielen"), function () { play(r.i); }] }); } catch (e) { kit.oops(e); }
-    }
+    });
     draw();
     d = kit.dialog(h("div", { class: "cwg-box wide" }, h("h3", null, g.id ? T("Change", "Ändern") : T("New set or story", "Neues Set oder neue Geschichte")), h("div", { class: "cwg-two" }, n, kit.chips([["set", T("Set: designs that go together", "Set: Designs, die zusammengehören")], ["story", T("Story: one after the other", "Geschichte: eins nach dem anderen")]], [x.kind], function (v) { x.kind = v[0]; }, { one: true, must: true, cls: "seg" })),
       h("p", { class: "cwg-dim cwg-tip" }, T("Drag to change the order.", "Zum Ändern der Reihenfolge ziehen.")), strip, kit.field(T("When it is played", "Beim Abspielen"), h("div", { class: "cwg-row" }, kit.chips(kit.named("fade", ["fade", "slide", "cut"]), [x.play.fade], function (v) { x.play.fade = v[0]; }, { one: true, must: true, cls: "seg" }),

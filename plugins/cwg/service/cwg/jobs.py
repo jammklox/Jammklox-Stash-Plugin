@@ -15,8 +15,8 @@ class Stopped(Exception):
 
 
 class Job:
-    def __init__(self, i, kind, name):
-        self.id, self.kind, self.name, self.state = i, kind, name, "waiting"          # waiting, running, done, error or stopped
+    def __init__(self, i, kind, name, sign=None):
+        self.id, self.kind, self.name, self.sign, self.state = i, kind, name, sign, "waiting"          # waiting, running, done, error or stopped
         self.done, self.total, self.result, self.error, self.code = 0, 0, None, "", None
         self.halt, self.task, self.began = threading.Event(), None, None
 
@@ -38,9 +38,13 @@ class Jobs:
     def __init__(self):
         self.all, self.n, self.lines = collections.OrderedDict(), itertools.count(int(time.time()) % 10 ** 6 * 100), {}
 
-    def start(self, kind, work, name=""):
-        """work(job) is a coroutine function; what it returns is the result for the page."""
-        j = Job(next(self.n), kind, name)
+    def start(self, kind, work, name="", sign=None):
+        """work(job) is a coroutine function; what it returns is the result for the page. sign: what makes it the same work. As long as that is
+        being done, it is not begun a second time, for example after a double click."""
+        for x in self.all.values() if sign else ():
+            if (x.kind, x.sign) == (kind, sign) and x.state in ("waiting", "running") and not x.halt.is_set():
+                return x
+        j = Job(next(self.n), kind, name, sign)
         self.all[j.id] = j
         for i in [i for i, x in self.all.items() if x.state in ("done", "error", "stopped")][:-40]:
             del self.all[i]
