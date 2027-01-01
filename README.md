@@ -14,6 +14,7 @@ Stash → **Settings → Plugins → Available Plugins → Add Source**, URL `ht
 | [Tag Review](plugins/tag-review/README.md) | suggests tags, performers, scene markers, galleries and descriptions; you confirm them in a grid, one by one, by swiping on the phone or on a map of your library; with an inbox for new imports, naming of unknown people and a check of old tags; adds a color filter to Stash's Images and Scenes pages; makes funscripts for chosen scenes at night; learns from your answers (needs a one-time `sudo bash setup.sh` for its service) |
 | [Aspect Ratio Filter](plugins/aspect-ratio-filter/README.md) | adds "Aspect ratio" to the filters on the left of Stash's Images and Scenes pages: presets in both directions, own ratios, exact, with a deviation, wider or narrower; no setup, no scan |
 | [Stroker](plugins/stroker/README.md) | drives an OSSM and an OSR2+ from the browser: funscripts, strokes to the beat of the music, own patterns and programs, with limits for stroke, speed and acceleration, and the phone as remote control |
+| [Remote Control](plugins/remote/README.md) | turns the phone into a remote control for Stash on the TV or computer: videos, Stash TV, pictures as a slideshow, Tag Review, Body Quiz, the duplicate checker and every other page, with search, suggestions and "play next" on the phone while the TV keeps playing; no app, no setup |
 
 ## Erome & NudoStar Importer
 

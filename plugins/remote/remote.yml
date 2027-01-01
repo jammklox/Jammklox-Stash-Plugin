@@ -1,0 +1,22 @@
+name: Remote Control
+description: Turns the phone into a remote control for Stash on the TV or computer - videos, Stash TV, pictures as a slideshow, Tag Review, Body Quiz, the duplicate checker and every other page. Search, suggestions and "play next" on the phone while the TV keeps playing. No helper program and no app, the phone only needs its browser.
+version: 0.1.0
+url: https://github.com/jammklox/Jammklox-Stash-Plugin
+
+exec:
+  - relay.js
+interface: js
+errLog: info
+
+ui:
+  javascript:
+    - ui/base.js
+    - ui/link.js
+    - ui/overlay.js
+    - ui/screen.js
+    - ui/parts.js
+    - ui/agent.js
+  css:
+    - ui/agent.css
+  assets:
+    /: ui
