@@ -1,10 +1,11 @@
 # Technical overview – plugins in this repo
 
-A map for debugging and adding features. The user-facing docs are the `README.md` files. Stash quirks are in [stash-plugin-lessons-learned.md](stash-plugin-lessons-learned.md).
+A map for debugging and adding features. The user-facing docs are the `README.md` files. Stash quirks are in [stash-plugin-lessons-learned.md](stash-plugin-lessons-learned.md). CWG has notes of its own: [cwg.md](cwg.md).
 
 ```
 build_site.sh               zips plugins/*/ + writes index.yml (GitHub Pages, .github/workflows/deploy.yml)
 plugins/erome-nudostar-importer/
+plugins/cwg/                see cwg.md
 plugins/beta-safe/
 plugins/image-duplicate-checker/
 plugins/stack-hub/
