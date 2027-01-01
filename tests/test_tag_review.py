@@ -1679,6 +1679,7 @@ def test_describing_model_is_shared():
             await asyncio.gather(x.start(), x.start())                     # both at the same moment
             await x.start()
             assert os.path.getsize(x.exe + ".starts") == 1, "started once"
+            assert os.getpriority(os.PRIO_PROCESS, x.proc.pid) == min(19, os.nice(0) + 10), "the model itself gives way to everything else"
             assert await x.ask(jpeg.getvalue(), "cat", size="short") == "%d tokens. One cat." % describe.SIZES["short"][1], "without thoughts, introduction and half sentences"
             assert describe.clean("1. A cat on 2 chairs. 2. It has 4 legs.\n3) Size: 10. 4. Red") == "A cat on 2 chairs. It has 4 legs. Size: 10.", "a list becomes a text"
             for said, left in (("A cat with the number 7. It sleeps.", None), ("One cat. No nudity is present.", "One cat."), ("A cat; there is no sexual act, and no nudity.", "A cat."),
@@ -1704,6 +1705,16 @@ def test_describing_model_is_shared():
             asyncio.run(go(d))
         finally:
             describe.PORT = port
+
+
+def test_no_code_between_fork_and_exec():
+    """preexec_fn copies the service with the locks of its threads: on 2027-01-01 the copy waited for one forever, and the service with it."""
+    here = os.path.dirname(describe.__file__)
+    for folder, _, names in os.walk(here):
+        for name in names:
+            if name.endswith(".py"):
+                with open(os.path.join(folder, name), encoding="utf-8") as fh:
+                    assert "preexec_fn=" not in fh.read(), name
 
 
 def test_long_saves():

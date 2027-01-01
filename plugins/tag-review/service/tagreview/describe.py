@@ -94,12 +94,13 @@ class Describer:
                 await self._start(gpu, threads)
 
     async def _start(self, gpu, threads):
-        cmd = [self.exe, "-m", self.model, "--mmproj", self.mm, "--host", "127.0.0.1", "--port", str(PORT), "--jinja", "--no-webui",
+        # "nice" as a command, not preexec_fn: that copies this process with the locks of all its threads, and if one is held, both hang forever
+        cmd = ["nice", "-n", "10", self.exe, "-m", self.model, "--mmproj", self.mm, "--host", "127.0.0.1", "--port", str(PORT), "--jinja", "--no-webui",
                "-np", str(self.slots), "-c", str(2048 * self.slots), "-t", str(threads)]
         cmd += ["-ngl", "99", "-fa", "on"] if gpu else ["-ngl", "0", "--no-mmproj-offload"]
         env = dict(os.environ, LD_LIBRARY_PATH=self.cfg.llama, RADV_PERFTEST="nogttspill")
         self.log = open(os.path.join(self.cfg.data_dir, "describe.log"), "wb")
-        self.proc = await asyncio.create_subprocess_exec(*cmd, env=env, stdout=self.log, stderr=self.log, preexec_fn=lambda: os.nice(10))
+        self.proc = await asyncio.create_subprocess_exec(*cmd, env=env, stdout=self.log, stderr=self.log)
         for _ in range(240):
             if self.proc.returncode is not None:
                 break
