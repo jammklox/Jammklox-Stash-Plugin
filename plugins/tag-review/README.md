@@ -298,6 +298,7 @@ A small language model (Qwen3.5 2B, run by llama.cpp) writes two or three senten
 - Memory: about 1 GB, about 3 GB for a library with 250,000 items and hundreds of tags.
 - **Saving is slow?** Some plugins start a program every time a picture changes. Then every saved picture takes 0.1 to 0.3 seconds instead of a thousandth, also when you tag in Stash itself. *Scan & rules* names such a plugin. The page does not wait for it: you can go on while it saves. Just do not close the tab as long as it says "saving".
 - **Undo** takes away exactly what a step has created: markers, a gallery, a new performer. If you have changed it in Stash since then, it stays and the page says so.
+- **On the TV, with the phone in your hand:** the plugin [Remote Control](../remote) shows the question of *Swipe* and the names and tags of *Single* on the phone, with the same swipes and buttons. *Batch* and *Check* work with its arrow keys. `/tag-review?tab=swipe` opens a tab directly, also as a bookmark.
 - **With [Beta Safe](../beta-safe)** switched on, the map shows only dots and the player no preview pictures, because these would not be censored.
 - **Is port 9996 safe?** It answers only browsers that are logged in to Stash. If Stash has no login, it refuses public IP addresses, the same as Stash does. Do not forward it to the internet.
 - Logs: `journalctl -u tag-review -f`

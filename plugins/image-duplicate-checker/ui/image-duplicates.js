@@ -1314,6 +1314,62 @@
     return back;
   }
 
+  // ------------------------- on the phone, with the plugin Remote Control
+  // What the one-by-one mode shows there and what its buttons do. How such a card is written is in
+  // docs/technical-overview.md of the repo. This is asked several times a second, so it only reads
+  // what is there already.
+  function phoneCard() {
+    if (!root || S.loggedOut) return null;
+    var name = T("Duplicate pictures", "Doppelte Bilder");
+    if (!S.review) return S.data && S.data.total ? {
+      id: "list", name: name, title: S.data.total === 1 ? T("1 group is open", "1 Gruppe ist offen") : T(fmtNum(S.data.total) + " groups are open", fmtNum(S.data.total) + " Gruppen sind offen"),
+      foot: [{ do: "enter", label: T("One by one", "Einzeln durchgehen"), icon: "play", tone: "main" }]
+    } : null;
+    if (R.sheet) return {
+      id: "sheet", name: name, title: T("One by one", "Einzeln durchgehen"), text: S.deleteFile
+        ? T("Swiping right merges and deletes files from disk, without asking again. Up to ", "Nach rechts wischen führt zusammen und löscht Dateien von der Platte, ohne nochmal zu fragen. Bis ") + UNDO_MS / 1000 + T(" seconds later it can be undone.", " Sekunden danach lässt es sich rückgängig machen.")
+        : T("Files stay on disk.", "Dateien bleiben auf der Platte."),
+      foot: [{ do: "leave", label: T("Back", "Zurück") }, { do: "sheet", label: T("Start", "Los geht's"), icon: "check", tone: "main" }], back: { do: "sheet" }
+    };
+    var g = R.queue[0], item = undoable(), undoKey = { do: "undo", label: T("Undo", "Rückgängig"), icon: "undo", small: true, off: !item };
+    if (!g || !S.sel[g.key]) return {
+      id: "none", name: name, text: R.error || (R.loading || !R.loaded ? T("Loading groups…", "Lade Gruppen…") : T("No open duplicate groups. 🎉", "Keine offenen Duplikat-Gruppen. 🎉")),
+      foot: R.loading || !R.loaded ? null : [undoKey, { do: "leave", label: T("Back to the list", "Zurück zur Liste") }], back: { do: "leave" }
+    };
+    var v = currentView(g), sel = S.sel[g.key], num = groupNumbers(g), waiting = R.pending.filter(function (p) { return R.handled[p.group.key]; }).length;
+    var other = v.pair[0] === sel.keep ? v.pair[1] : v.pair[0];
+    function word(id) { return { keep: T("KEEP", "BEHALTEN"), remove: T("REMOVE", "ENTFERNEN"), stay: T("untouched", "bleibt") }[flagOf(sel, id)]; }
+    function tone(id) { return { keep: "good", remove: "bad", stay: "" }[flagOf(sel, id)]; }
+    function pic(id) { var d = S.details[id] || {}; return d.paths ? d.paths.thumbnail : "/image/" + id + "/thumbnail"; }
+    return {
+      id: g.key, name: name, count: fmtNum(Math.max(R.queue.length, R.total - waiting)) + T(" left", " offen"),
+      pics: v.pair.map(function (id) { var f = info(g, id); return { pic: pic(id), tone: tone(id), label: word(id) + " · " + f[0] + "×" + f[1] + " · " + fmtBytes(f[2]) }; }),
+      text: g.ids.length + T(" images", " Bilder") + " · " + num.text, tap: { do: "look" }, back: { do: "leave" },
+      note: !S.deleteFile && num.rem.length ? T("Files stay on disk.", "Dateien bleiben auf der Platte.") : "",
+      swipe: { right: { do: "decide", v: "merge", label: kindText("merge") }, left: { do: "decide", v: "skip", label: kindText("skip") }, up: { do: "decide", v: "ignore", label: kindText("ignore") } },
+      tiles: g.ids.length > 2 ? g.ids.slice(0, 24).map(function (id) { return { do: "show", v: id, pic: pic(id), label: word(id), tone: tone(id), on: v.pair.indexOf(id) >= 0 }; }) : null,
+      rows: [[{ do: "keep", v: other, label: T("Keep the other one", "Das andere behalten") }, { do: "flag", v: other, label: sel.remove[other] ? T("Don't remove it", "Nicht entfernen") : T("Remove it, too", "Doch entfernen") }],
+        [{ do: "decide", v: "ignore", label: kindText("ignore") }, { do: "decide", v: "remove", label: T("Remove only", "Nur entfernen"), tone: "bad", off: !num.rem.length }]],
+      foot: [undoKey, { do: "decide", v: "skip", label: kindText("skip") }, { do: "decide", v: "merge", label: kindText("merge") + " (" + num.rem.length + ")", icon: "check", tone: "good", off: !num.rem.length }]
+    };
+  }
+  function phoneDo(name, value) {
+    var g = R.queue[0], v;
+    if (name === "enter") return enterReview(true);
+    if (!S.review) return;
+    if (name === "leave") return leaveReview();
+    if (name === "sheet") return closeSheet();
+    if (name === "undo") return undo();
+    if (!g || R.sheet || R.flying) return;
+    v = currentView(g);
+    if (name === "decide") decide(value);
+    else if (name === "look") { if (v.full === null) setFull(value ? 1 : 0); else flip(); }
+    else if (name === "show") showCopy(g, value);
+    else if (name === "keep") { chooseKeep(g, value); S.message = null; render(); }
+    else if (name === "flag") toggleShown(g, v);
+  }
+  (window.StashRemoteParts = window.StashRemoteParts || []).push({ see: phoneCard, do: phoneDo });
+
   // ------------------------------------------------------------- mount
   function mount(el) {
     root = el;

@@ -506,6 +506,11 @@
         listeners.push(fn);
         return function () { listeners = listeners.filter(function (f) { return f !== fn; }); };
       }, []);
+      function show() { reveal(id); st[1](function (x) { return x + 1; }); }
+      React.useEffect(function () {      // the plugin Remote Control offers the button on the phone, too
+        if (blocked) shut = { id: id, show: show };
+        return function () { shut = null; };
+      }, [blocked, id]);
       // the original player gets its own component, so its hooks never mix with ours
       if (!blocked) return e(Original, { next: p.next, args: p.args });
       return e("div", { className: "bs-gate" },
@@ -513,9 +518,15 @@
         e("div", { className: "bs-gate-box" },
           e("div", { className: "bs-gate-title" }, "Beta Safe"),
           e("div", null, "The video is hidden while Beta Safe is on."),
-          e("button", { className: "btn btn-secondary mt-2", onClick: function () { reveal(id); st[1](function (x) { return x + 1; }); } },
-            "Reveal video (uncensored)")));
+          e("button", { className: "btn btn-secondary mt-2", onClick: show }, "Reveal video (uncensored)")));
     }
+    var shut = null;
+    (window.StashRemoteParts = window.StashRemoteParts || []).push({
+      see: function () {                 // not while Stash still shows the last scene and loads the next one
+        return shut && location.pathname === "/scenes/" + shut.id && { hint: "The video is hidden while Beta Safe is on.", icon: "hide", do: "show", label: "Reveal (uncensored)" };
+      },
+      do: function (n) { if (n === "show" && shut) shut.show(); }
+    });
     try {
       PA.patch.instead("ScenePlayer", function () {
         // arguments: the original render arguments, then `next`

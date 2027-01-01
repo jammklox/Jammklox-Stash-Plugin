@@ -1,6 +1,6 @@
 name: Beta Safe
 description: Censors image, scene, performer, gallery and group thumbnails and full images with NudeNet (presets, blur/pixelate/bars), switchable with an icon in the navbar. Originals are never modified. Includes Body Quiz, a game that matches body parts to performers. Needs the Beta Safe helper (one-time sudo bash setup.sh), then open Stash on port 9998.
-version: 0.3.2
+version: 0.4.0
 url: https://github.com/jammklox/Jammklox-Stash-Plugin
 
 exec:

@@ -308,10 +308,11 @@
     img.onerror = function () { img.onerror = null; if (x.kind === 0) img.src = "/image/" + x.id + "/image"; };
     return img;
   }
+  function moment(x) { return x.kind === 1 && x.at !== undefined && x.at !== null && !censored() ? base() + "/api/frame?row=" + x.row + "&t=" + x.at : thumb(x); }        // of a scene the moment that shows the tag, not the cover
   function picture(x) {
-    var img = still(x);
-    if (x.kind === 1 && x.at !== undefined && x.at !== null && !censored()) {        // the moment that shows the tag, not the cover
-      img.src = base() + "/api/frame?row=" + x.row + "&t=" + x.at;
+    var img = still(x), src = moment(x);
+    if (src !== thumb(x)) {
+      img.src = src;
       img.onerror = function () { img.onerror = null; img.src = thumb(x); };
     }
     return img;
@@ -1128,6 +1129,10 @@
       t.at !== null && t.at !== undefined && h("button", { class: "tgr-b at", title: T("Jump to the moment", "Zur Stelle springen"), onclick: function () { var v = S.med.el; v.currentTime = t.at; v.play && v.play().catch(function () {}); } }, icon("Play", "▶"), " ", mmss(t.at)));
   }
   function toggle(id) { S.sel[id] = !S.sel[id]; if (S.sel[id]) delete S.un[id]; else S.un[id] = true; drawSide(); }
+  function nameFace(f, k) {
+    if (S.who[f.face] === k.id) { S.who[f.face] = null; S.off[f.face + ":" + k.id] = true; } else { S.who[f.face] = k.id; f.named = k; delete S.off[f.face + ":" + k.id]; }
+    drawSide();
+  }
   /* Names on top: the same selection rules as for tags. Not sure or switched off: three candidates and "show more". */
   function drawNames(x) {
     var box = h("div", { class: "tgr-names" });
@@ -1137,11 +1142,7 @@
     });
     x.who.faces.filter(function (f) { return !f.perf; }).forEach(function (f) {
       var pick = S.who[f.face], best = f.cand[0], row = h("div", { class: "tgr-row2" }, face(x, f, 84), h("span", { class: "tgr-lab" }, T("Performer", "Darsteller")));
-      function choose(k) {
-        var was = S.who[f.face];
-        if (was === k.id) { S.who[f.face] = null; S.off[f.face + ":" + k.id] = true; } else { S.who[f.face] = k.id; f.named = k; delete S.off[f.face + ":" + k.id]; }
-        drawSide();
-      }
+      function choose(k) { nameFace(f, k); }
       if (pick) {
         var k = f.cand.concat(f.named ? [f.named] : []).find(function (c) { return c.id === pick; }) || best;
         row.appendChild(h("span", { class: "tgr-cand on big" }, h("button", { "aria-pressed": "true", onclick: function () { choose(k); } }, mug(k.id, 84), "✓ ", k.name, k.p !== undefined && h("small", { text: " " + pc(k.p) + " %" }))));
@@ -1158,6 +1159,89 @@
       S.extra.map(function (p) { return whoChip(p, function () { S.extra = S.extra.filter(function (y) { return y !== p; }); drawSide(); }); }), picker(T("add a name …", "Name hinzufügen …"), people, function (p) { S.extra.push(p); drawSide(); })));
     return box;
   }
+
+  // ------------------------------------------------------------ on the phone, with the plugin Remote Control
+  /* What the open tab shows there and what its buttons do. How such a card is written is in docs/technical-overview.md of the repo.
+   * This is asked several times a second, so it only reads what is there already. */
+  function phoneCard() {
+    if (!S.root || !S.st || !S.st.ready || S.st.few || S.down || S.loggedOut) return null;
+    if (S.dialog && S.dialog.querySelector(".tgr-box")) return askCard();
+    if (S.tab === "single") return oneCard();
+    if (grid()) return gridCard();
+    return (parts[S.tab] || {}).phone ? parts[S.tab].phone.see() : null;
+  }
+  function texts(el, what) { return [].map.call(el.querySelectorAll(what), function (x) { return x.textContent.trim(); }).filter(Boolean); }
+  function askCard() {                                 // a question of the page, with its own buttons
+    var d = S.dialog;
+    return { id: "ask", name: "Tag Review", title: texts(d, "h3")[0] || "", text: texts(d, "p").join(" ").slice(0, 400),
+      rows: [[].map.call(d.querySelectorAll(".tgr-end button"), function (b, i) { return { do: "button", v: i, label: b.textContent.trim(), tone: b.classList.contains("danger") ? "bad" : b.classList.contains("main") ? "main" : "" }; })] };
+  }
+  function undoKey() { return { do: "undo", label: T("Undo", "Rückgängig"), icon: "undo", small: true, off: !(S.st && S.st.undo) && !S.saving }; }
+  function oneCard() {
+    var x = S.one, l = [], t, had;
+    if (!x) return { id: "none", name: T("One by one", "Einzeln"), text: x === undefined || S.loading ? T("Loading …", "Lädt …") : T("Nothing left in this order. Choose another one.", "In dieser Reihenfolge ist nichts mehr offen. Wähle eine andere."), foot: x === undefined ? null : [undoKey()] };
+    t = ourText(); had = x.who.has.concat(x.has).map(function (y) { return y.name; });
+    x.who.faces.forEach(function (f) {
+      if (f.perf) return;
+      var pick = S.who[f.face], c = f.cand.slice(0, 3);
+      if (pick) c = f.cand.concat(f.named || []).filter(function (k) { return k.id === pick; }).slice(0, 1);
+      c.forEach(function (k) { l.push({ do: "who", v: [f.face, k.id], label: k.name, note: k.p === undefined ? "" : pc(k.p) + " %", on: pick === k.id }); });
+    });
+    S.extra.forEach(function (p) { l.push({ do: "extra", v: p.id, label: p.name, on: true }); });
+    listed(x).concat(S.adds).forEach(function (y) { l.push({ do: "tag", v: y.id, label: y.name, note: y.p === undefined ? "" : (y.p < 1 ? "<1" : pc(y.p)) + " %", on: !!S.sel[y.id] }); });
+    if (t && t !== there(x) && typeof x.details === "string") l.push({ do: "text", v: 0, label: T("Description", "Beschreibung"), on: !!S.d.tick });
+    function mode(m, label) { return { do: "mode", v: m, label: label, tone: S.o.mode === m ? "main" : "" }; }
+    return {
+      id: x.row, name: T("One by one", "Einzeln"), count: S.left ? T(num(S.left) + " to look at", num(S.left) + " anzusehen") : "", pic: thumb(x), video: x.kind === 1,
+      text: had.length ? T("In Stash: ", "In Stash: ") + had.slice(0, 12).join(", ") + (had.length > 12 ? " …" : "") : "", note: t && t !== there(x) ? t.slice(0, 300) : "",
+      tap: { do: "look" }, main: { do: "save" }, swipe: { right: { do: "save", label: T("Save", "Speichern") }, left: { do: "skip", label: T("Skip", "Überspringen") } }, list: l,
+      ask: { do: "add", live: "find", label: T("Another tag", "Weiterer Tag"), suggest: (S.found || []).map(function (y) { return { label: y.name, v: y.id }; }) },
+      rows: [[mode("within", T("Likely", "Sichere")), mode("none", T("None", "Keine")), mode("all", T("All", "Alle"))], [{ do: "delete", label: T("Delete …", "Löschen …"), icon: "trash", tone: "bad" }]],
+      foot: [undoKey(), { do: "skip", label: T("Skip", "Überspringen") }, { do: "save", label: T("Save and next", "Speichern, weiter"), icon: "check", tone: "good" }]
+    };
+  }
+  function gridCard() {
+    var f = S.f, yes = S.page.filter(ticked).length, no = S.page.length - yes, old = S.tab === "check";
+    if (!f.tags.length && !f.perf || !S.page.length) return null;
+    return {
+      id: S.tab, name: old ? T("Check", "Prüfen") : T("Review", "Prüfen"), count: S.data ? T(num(S.data.stacks) + " open", num(S.data.stacks) + " offen") : "", title: f.tags.map(tagName).concat(f.perf ? f.perf.name : []).join(" + "),
+      text: old ? T(yes + " are right, " + no + " are not", yes + " stimmen, " + no + " nicht") : T(yes + " fit, " + no + " don't", yes + " passen, " + no + " nicht"),
+      note: T("On the pad, the arrows go from picture to picture and OK changes a tick.", "Auf dem Pad gehen die Pfeile von Bild zu Bild, OK ändert den Haken."), rows: [[{ do: "flip", label: T("All or none", "Alle oder keine") }]],
+      foot: [undoKey(), { do: "save", label: T("Save this page", "Seite speichern"), icon: "check", tone: "good" }]
+    };
+  }
+  function phoneDo(n, v) {
+    var x = S.one, d = S.dialog, b, f, k;
+    if (d && d.querySelector(".tgr-box")) { b = n === "button" && d.querySelectorAll(".tgr-end button")[v]; if (b) b.click(); return; }
+    if (parts[S.tab] && parts[S.tab].phone && !grid()) return parts[S.tab].phone.do(n, v);
+    closeDialog(); closePop();
+    if (n === "undo") takeBack();
+    else if (grid()) { if (n === "save") savePage(); else if (n === "flip") flipAll(); }
+    else if (S.tab !== "single" || !x) return;
+    else if (n === "save") { S.found = null; saveOne(); }
+    else if (n === "skip") { S.found = null; skipOne(); }
+    else if (n === "delete") deleteOne();
+    else if (n === "look") { b = S.med && S.med.el; if (x.kind === 0) { if (!d) zoom(x); } else if (b && b.play) { if (b.paused) b.play().catch(function () { }); else b.pause(); } }
+    else if (n === "mode") { setO({ mode: v }); preselect(); drawSide(); }
+    else if (n === "text") tickText(!S.d.tick);
+    else if (n === "extra") { S.extra = S.extra.filter(function (p) { return p.id !== v; }); drawSide(); }
+    else if (n === "who") { f = x.who.faces.find(function (y) { return y.face === v[0]; }); k = f && f.cand.concat(f.named || []).find(function (y) { return y.id === v[1]; }); if (k) nameFace(f, k); }
+    else if (n === "tag") { if (S.adds.some(function (y) { return y.id === v; })) { S.adds = S.adds.filter(function (y) { return y.id !== v; }); delete S.sel[v]; drawSide(); } else toggle(v); }
+    else if (n === "find" || n === "add") moreTags(x, n, v);
+  }
+  /* A tag that is not in the list: the phone sends what is typed, then the one that was chosen. */
+  async function moreTags(x, n, v) {
+    try { if (!S.tags) S.tags = (await api("tags")).tags; } catch (e) { return oops(e); }
+    if (x !== S.one) return;
+    var free = S.tags.filter(function (t) { return !x.has.some(function (y) { return y.id === t.id; }) && S.adds.indexOf(t) < 0; }), t;
+    if (n === "find") { S.found = v ? search(free, String(v)).slice(0, 10) : null; return; }
+    t = typeof v === "number" ? free.find(function (y) { return y.id === v; }) : v && search(free, String(v))[0];
+    S.found = null;
+    if (!t) return;
+    if (!x.tags.some(function (y) { return y.id === t.id; })) S.adds.push(t);
+    S.sel[t.id] = true; delete S.un[t.id]; drawSide();
+  }
+  (window.StashRemoteParts = window.StashRemoteParts || []).push({ see: phoneCard, do: phoneDo });
 
   // ------------------------------------------------------------ tags
   async function loadTags() { try { S.tags = (await api("tags")).tags; if (S.tab === "tags") render(); } catch (e) { oops(e); } }
@@ -1466,7 +1550,7 @@
   var kit = {
     S: S, h: h, add: add, clear: clear, icon: icon, T: T, num: num, pc: pc, many: many, mmss: mmss, dur: dur, clockTime: clockTime, store: store, debounce: debounce, api: api, base: base, configure: configure, oops: oops, say: say,
     select: select, field: field, picker: picker, people: people, search: search, has: has, range: range, dialog: dialog, closeDialog: closeDialog, lasts: lasts,
-    thumb: thumb, link: link, still: still, picture: picture, aspect: aspect, zoom: zoom, media: media, face: face, mug: mug, whoChip: whoChip, censored: censored, preview: preview, whoLabel: whoLabel,
+    thumb: thumb, moment: moment, link: link, still: still, picture: picture, aspect: aspect, zoom: zoom, media: media, face: face, mug: mug, whoChip: whoChip, censored: censored, preview: preview, whoLabel: whoLabel,
     keysOf: keysOf, filterNote: filterNote, filterField: filterField, filters: function () { return filterField(S.filter, setFilter); }, setFilter: setFilter, tagName: tagName,
     startJob: startJob, takeBack: takeBack, undoButton: undoButton, refresh: refresh, render: render, go: go,
     draw: function (tab) { if (S.tab === tab) render(); },
@@ -1508,8 +1592,9 @@
     var P = window.PluginApi, R = P && P.React;
     if (!R || !P.register || !P.register.route) return false;
     P.register.route(ROUTE, function () {
-      var ref = R.useRef(null);
-      R.useEffect(function () { if (ref.current) mount(ref.current); return unmount; }, []);
+      var ref = R.useRef(null), at = P.libraries.ReactRouterDOM.useLocation(), first = R.useRef(true), tab = new URLSearchParams(at.search).get("tab");       // /tag-review?tab=swipe opens that tab
+      R.useEffect(function () { if (tab) S.tab = tab; if (ref.current) mount(ref.current); return unmount; }, []);
+      R.useEffect(function () { if (first.current) first.current = false; else if (tab && tab !== S.tab && S.st && S.st.ready) go(tab); }, [at.key]);
       return R.createElement("div", { ref: ref, className: "tgr-root" });
     });
     function Badge() {                               // "124 new, 97 clear"; on narrow screens only the number

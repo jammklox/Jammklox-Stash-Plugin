@@ -237,7 +237,7 @@
       g.state = res.state || g.state;
       if (!res.round) { g.phase = "summary"; g.summary = res.summary || g.summary; render(); return; }
       g.round = res.round; g.phase = "question"; g.result = null; g.picked = null; g.pairs = {}; g.sel = null;
-      g.hints = []; g.zoom = 0;
+      g.hints = []; g.zoom = 0; g.names = [];
       render();
     } catch (e) { flash("error", e.message); Q.game = null; render(); }
   }
@@ -368,14 +368,7 @@
       })));
       if (!fb && r.hints) append(side, h("div", { class: "bq-hints" },
         g.hints.map(function (t) { return h("span", { class: "badge badge-info mr-1" }, t); }),
-        h("button", { class: "btn btn-sm btn-outline-info", onclick: async function () {
-          try {
-            var hr = await api("game/s/" + g.sid + "/hint", { method: "POST", body: {} });
-            g.hints.push(hr.hint);
-            if (hr.zoom) g.zoom = hr.zoom;
-            render();
-          } catch (e) { flash("error", e.message); }
-        } }, "Hint (costs points)")));
+        h("button", { class: "btn btn-sm btn-outline-info", onclick: askHint }, "Hint (costs points)")));
     } else if (r.type === "match") {
       var grid = h("div", { class: "bq-grid" });
       r.images.forEach(function (src, i) {
@@ -394,17 +387,11 @@
       if (!fb) {
         append(side, h("div", { class: "bq-choices" }, r.choices.map(function (c) {
           var used = Object.keys(g.pairs).some(function (k) { return String(g.pairs[k]) === String(c.id); });
-          return h("button", { class: "btn bq-choice " + (used ? "btn-outline-secondary" : "btn-secondary"), onclick: function () {
-            if (g.sel === null || g.sel === undefined) { var free = r.images.findIndex(function (_x, i) { return !g.pairs[i]; }); g.sel = free < 0 ? 0 : free; }
-            Object.keys(g.pairs).forEach(function (k) { if (String(g.pairs[k]) === String(c.id)) delete g.pairs[k]; });
-            g.pairs[g.sel] = c.id;
-            var next = r.images.findIndex(function (_x, i) { return !g.pairs[i]; });
-            g.sel = next < 0 ? null : next;
-            render();
-          } }, perfThumb(c, g.s.show_performer_img), h("span", {}, c.name));
+          return h("button", { class: "btn bq-choice " + (used ? "btn-outline-secondary" : "btn-secondary"), onclick: function () { giveName(c.id); } },
+            perfThumb(c, g.s.show_performer_img), h("span", {}, c.name));
         })));
         append(side, h("button", { class: "btn btn-primary mt-2 bq-check", disabled: Object.keys(g.pairs).length < r.images.length,
-          onclick: function () { var p = {}; Object.keys(g.pairs).forEach(function (k) { p[k] = g.pairs[k]; }); sendAnswer({ pairs: p }); } }, "Check"));
+          onclick: checkPairs }, "Check"));
       } else append(side, feedbackView(g));
     } else if (r.type === "find" || r.type === "odd") {
       if (r.type === "find" && r.performer) append(vis, h("div", { class: "bq-perf-card" },
@@ -437,6 +424,28 @@
     }
     return box;
   }
+
+  async function askHint() {
+    var g = Q.game;
+    try {
+      var hr = await api("game/s/" + g.sid + "/hint", { method: "POST", body: {} });
+      g.hints.push(hr.hint);
+      if (hr.zoom) g.zoom = hr.zoom;
+      render();
+    } catch (e) { flash("error", e.message); }
+  }
+
+  // "match": the name goes to the chosen picture, then the next one without a name is chosen
+  function giveName(id) {
+    var g = Q.game, r = g.round;
+    function open() { return r.images.findIndex(function (_x, i) { return !g.pairs[i]; }); }
+    if (g.sel === null || g.sel === undefined) g.sel = Math.max(0, open());
+    Object.keys(g.pairs).forEach(function (k) { if (String(g.pairs[k]) === String(id)) delete g.pairs[k]; });
+    g.pairs[g.sel] = id;
+    g.sel = open() < 0 ? null : open();
+    render();
+  }
+  function checkPairs() { sendAnswer({ pairs: Object.assign({}, Q.game.pairs) }); }
 
   function textAnswer(g) {
     var input = h("input", { class: "form-control form-control-lg bq-text", placeholder: "Type the name and press Enter", autocomplete: "off" });
@@ -581,13 +590,116 @@
         s.achievements.map(function (a) { return h("div", { class: "bq-ach earned" }, h("b", {}, "🏅 " + a.name), h("div", { class: "small" }, a.desc)); })));
     } else append(box, h("p", { class: "text-muted" }, "Practice or guest game - not saved."));
     append(box, h("div", { class: "mt-3" },
-      h("button", { class: "btn btn-primary btn-lg mr-2", onclick: function () { var back = g.back; Q.game = null; Q.tab = back || "play"; startGame({ preset_id: Q.presetId }); } }, "Play again"),
-      h("button", { class: "btn btn-secondary btn-lg", onclick: function () { Q.game = null; render(); refreshPoolInfo(); } }, "Back")));
+      h("button", { class: "btn btn-primary btn-lg mr-2", onclick: playAgain }, "Play again"),
+      h("button", { class: "btn btn-secondary btn-lg", onclick: closeGame }, "Back")));
     if (s.personal_best || (s.achievements && s.achievements.length) || s.level_up || (s.story && s.story.result === "win")) {
       setTimeout(function () { FX.play("fireworks", 90); FX.play("confetti", 80); Sound.play("fanfare"); }, 200);
     }
     return box;
   }
+
+  function playAgain() { var back = Q.game.back; Q.game = null; Q.tab = back || "play"; startGame({ preset_id: Q.presetId }); }
+  function closeGame() { Q.game = null; render(); refreshPoolInfo(); }
+
+  // -------------------------- on the phone, with the plugin Remote Control
+  // What the game shows there and what its buttons do. How such a card is written is in
+  // docs/technical-overview.md of the repo. This is asked several times a second, so it only
+  // reads what is there already.
+  function phoneCard() {
+    if (!Q.root || !Q.meta || Q.helperMissing) return null;
+    var g = Q.game;
+    if (!g) return Q.tab !== "play" ? null : {
+      id: "start", name: TITLE, title: "Which game?",
+      text: (Q.players.filter(function (p) { return p.id === Q.playerId; })[0] || { name: "Guest, not saved" }).name,
+      one: true, list: Q.presets.map(function (p) { return { do: "preset", v: p.id, label: p.name, on: p.id === Q.presetId }; }),
+      foot: [{ do: "start", label: "Start", icon: "play", tone: "main", off: !preset() }]
+    };
+    var st = g.state, r = g.round, s = g.summary || {}, fb = g.phase === "feedback" ? g.result : null, sol = fb && fb.solution;
+    var card = { name: g.s.name, count: st.score + " pts" + (st.rounds ? " · " + Math.min(st.round, st.rounds) + "/" + st.rounds : "") +
+      (typeof st.lives === "number" ? " · ❤ " + Math.max(0, st.lives) : "") };
+    if (g.phase === "summary") return Object.assign(card, {
+      id: "end", title: s.score + " points", text: s.correct + " of " + s.total + " right, best streak " + s.best_streak + (s.personal_best ? ". New personal best!" : ""),
+      foot: [{ do: "close", label: "Back" }, { do: "again", label: "Play again", icon: "play", tone: "main" }]
+    });
+    if (!r) return null;
+    function pic(i) { return new URL(url(r.images[i]), location.href).href; }
+    function name(id) { return (r.choices.filter(function (c) { return String(c.id) === String(id); })[0] || {}).name || ""; }
+    function whose(i) { return sol && sol.performers ? sol.performers[i].name : ""; }
+    var pics = r.images.map(function (_x, i) { return { pic: pic(i), label: whose(i) }; });
+    card.id = st.round + r.type + (fb ? "+" : "");
+    card.rows = [];
+    if (r.type === "who") {
+      card.title = "Who is this?";
+      card.pic = pic(0) + (g.zoom ? "?zoom=" + g.zoom : "");
+      if (!fb && r.text) card.ask = { do: "text", live: g.s.autocomplete ? "names" : "", label: "Name", suggest: (g.names || []).map(function (n) { return { label: n.name, v: { id: n.id } }; }) };
+      else if (!fb) (r.choices || []).forEach(function (c, i) {
+        if (i % 2) card.rows[card.rows.length - 1].push({ do: "who", v: c.id, label: c.name });
+        else card.rows.push([{ do: "who", v: c.id, label: c.name }]);
+      });
+      if (!fb && r.hints) { card.text = g.hints.join(" · "); card.rows.push([{ do: "hint", label: "Hint (costs points)" }]); }
+    } else if (r.type === "same") {
+      card.title = "The same performer?";
+      card.pics = pics;
+      if (!fb) {
+        card.swipe = { left: { do: "same", v: false, label: "Different" }, right: { do: "same", v: true, label: "Same" } };
+        card.foot = [{ do: "same", v: false, label: "Different", icon: "x", tone: "bad" }, { do: "same", v: true, label: "Same", icon: "check", tone: "good" }];
+      }
+    } else if (r.type === "match") {
+      card.title = "Who is who?";
+      card.tiles = pics.map(function (x, i) {
+        var right = sol && sol.pairs[i], ok = right && String(right.id) === String(g.pairs[i]);
+        return { do: "cell", v: i, pic: x.pic, on: !fb && g.sel === i, off: !!fb, tone: fb ? (ok ? "good" : "bad") : "", label: fb && !ok ? (name(g.pairs[i]) || "-") + " → " + right.name : name(g.pairs[i]) };
+      });
+      if (!fb) {
+        card.one = true;
+        card.list = r.choices.map(function (c) { return { do: "name", v: c.id, label: c.name, on: Object.keys(g.pairs).some(function (k) { return String(g.pairs[k]) === String(c.id); }) }; });
+        card.foot = [{ do: "check", label: "Check", icon: "check", tone: "main", off: Object.keys(g.pairs).length < r.images.length }];
+      }
+    } else {
+      card.title = r.type === "find" && r.performer ? "Which one is " + r.performer.name + "'s?" : "Three are from the same performer. Which one is not?";
+      card.tiles = pics.map(function (x, i) { return { do: "pick", v: i, pic: x.pic, label: x.label, off: !!fb, tone: fb ? (i === sol.answer.index ? "good" : i === g.picked ? "bad" : "") : "" }; });
+    }
+    if (fb) {
+      card.title = fb.timeout ? "Time's up!" : fb.correct ? "Correct" : r.type === "match" && fb.fraction > 0 ? Math.round(fb.fraction * r.images.length) + " of " + r.images.length + " right" : "Wrong";
+      card.text = [sol && sol.performer && /who|find/.test(r.type) ? sol.performer.name : "", "+" + (fb.points || 0) + " points"].concat(fb.events.map(eventText)).filter(Boolean).join(" · ");
+      card.main = { do: "next" };
+      card.swipe = { left: { do: "next", label: "Next" }, right: { do: "next", label: "Next" }, up: { do: "next", label: "Next" } };
+      card.foot = [{ do: "next", label: g.summary ? "Results" : "Next", icon: "right", tone: "main" }];
+    }
+    card.rows.push([{ do: "end", label: "End the game", sure: "End this game?", tone: "quiet" }]);
+    return card;
+  }
+  async function phoneNames(text) {
+    var g = Q.game, my = g.asked = (g.asked || 0) + 1;
+    try {
+      var res = text.trim() ? await api("game/s/" + g.sid + "/names?q=" + encodeURIComponent(text)) : { names: [] };
+      if (my === g.asked) g.names = res.names.slice(0, 8);
+    } catch (e) { /* without suggestions */ }
+  }
+  function phoneDo(n, v) {
+    var g = Q.game, r = g && g.round;
+    if (n === "start") return startGame({ preset_id: Q.presetId });
+    if (n === "preset") { Q.presetId = v; lsSet(LS.preset, v); Q.poolInfo = null; render(); return refreshPoolInfo(); }
+    if (!g) return;
+    if (n === "end") return endGame();
+    if (g.phase === "summary") return n === "again" ? playAgain() : n === "close" ? closeGame() : undefined;
+    if (n === "next" && g.phase === "feedback") { if (g.summary) { g.phase = "summary"; return render(); } return nextRound(); }
+    if (g.phase !== "question" || !r) return;
+    if (n === "who") sendAnswer({ performer_id: v });
+    else if (n === "same") sendAnswer({ same: v });
+    else if (n === "pick") { g.picked = v; sendAnswer({ index: v }); }
+    else if (n === "cell") { g.sel = v; render(); }
+    else if (n === "name") giveName(v);
+    else if (n === "check") checkPairs();
+    else if (n === "hint") askHint();
+    else if (n === "names") phoneNames(String(v || ""));
+    else if (n === "text" && v) {
+      var best = g.s.autocomplete && (g.names || [])[0];
+      g.names = []; g.asked = (g.asked || 0) + 1;
+      sendAnswer(v.id ? { performer_id: v.id } : { text: best ? best.name : String(v) });
+    }
+  }
+  (window.StashRemoteParts = window.StashRemoteParts || []).push({ see: phoneCard, do: phoneDo });
 
   // keyboard
   document.addEventListener("keydown", function (ev) {

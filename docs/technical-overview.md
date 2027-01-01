@@ -12,6 +12,7 @@ plugins/stashai-local/
 plugins/tag-review/
 plugins/aspect-ratio-filter/
 plugins/stroker/
+plugins/remote/
 docs/
 ```
 
@@ -574,3 +575,99 @@ In Stash's plugin configuration as JSON texts: `profiles`, `options`, `programs`
 - `python tests/test_stroker.py URL [part …]`: a real Stash, real browsers and simulated machines (`tests/stroker_fakes.js`). The simulated OSSM is a port of the firmware's states, queue and planning. The test measures where the machines were at every moment and compares that with the script, the beat and the limits.
 - The part `ports` uses the browsers' real Web Bluetooth and Web Serial with an emulated device below them.
 - Not covered: real machines. Real fullscreen and the browsers' own questions were checked by hand in Opera, Edge and Firefox (see "Real windows" in the lessons learned), because browsers without a window refuse them.
+
+---
+
+## 9. Remote Control (`remote`)
+
+**What it does:** the phone controls Stash in the browser of the TV or computer. No service and no connection of its own, everything goes through Stash. User docs: [plugins/remote/README.md](../plugins/remote/README.md).
+
+```
+phone: index.html ── phone.js ── link.js ─┐                       ┌─ link.js ── screen.js ── parts.js ──► page in the frame
+         data.js (search, suggestions)    └─ name of a task ─► Stash ─► jobsSubscribe ─┘   (tv.html: the frame holds Stash or Stash TV)
+            └──────────── GraphQL ──────────────► Stash                     state of the page, when it changes ──► back the same way
+```
+
+### Files
+
+| File | |
+|---|---|
+| `relay.js` | the task that carries a message. It runs inside Stash (`interface: js`) and does nothing |
+| `ui/base.js` | shared by all three places: texts in two languages, drawing (`h`, `paint`), icons, GraphQL, the secret word, new files after an update |
+| `ui/link.js` | sends and receives messages |
+| `ui/screen.js` | the side of the TV: what is on (`S.state()`), commands (`S.do(name, value)`), sleep timer, black screen |
+| `ui/parts.js` | what can be on and how it is operated, one part each: dialogs, pages that describe themselves, image viewer, scene with its queue, Stash TV, any other video, any other page. The first part that knows a command does it |
+| `ui/overlay.js`, `ui/agent.css` | what the phone makes visible on the TV: short texts, pointer, frame, black |
+| `ui/agent.js` | inside of Stash: opens pages without a reload, knows the queue, opens the image viewer, menu entry, "Play on the TV", the quiet page `/remote` |
+| `ui/tv.html`, `tv.js`, `tv.css`, `qr.js` | the page for the TV: a frame that fills it, the start with the QR code |
+| `ui/index.html`, `phone.js`, `phone.css`, `data.js`, `app.json` | the page for the phone. `view()` builds the whole page from the state, `R.paint()` changes only what differs |
+
+Stash loads the files of the yml (`base` to `agent`). The two pages of their own load what they need from `/plugin/remote/assets/`.
+
+### Messages
+
+- A message is the name of a task: `rmt1:<word>:{"i": id, "f": from, "m": [{"k": kind, "d": data, "t": to}]}`. `<word>` is a random word in the plugin's settings, which only somebody who is logged in can read. Every message has an id and counts once.
+- They leave over the WebSocket on which the page also listens. If no answer comes within 250 ms, or the phone was just asleep, the same message goes as a normal request as well. A browser sometimes holds normal requests back, for example while it loads pictures (it has only six connections to a server). In a test under load, one of them left 0.8 s late.
+- One message at a time, so they arrive in order. What comes up meanwhile goes along with the next one. Of a slider only the newest value counts (`one`).
+- **A stop of a machine does not wait** (`L.now`): it leaves at once, and once more in its turn, so that it is also the last word. Without a network it is tried for 30 seconds.
+- Kinds: `hi` / `tv` (who is there), `on` / `off` (a phone is there, every 8 s), `st` (what is on), `stk` (the state of Stroker), `do` (a command), `gone`.
+- The TV sends its state when something other than the time changes, or the time is not where it should be, and every 9 s. The phone counts the seconds by itself.
+- A task that has to wait behind a long one is taken out of the queue after 300 ms, because its name has already done the work. Before that, the page asks whether it really waits behind somebody else's task.
+
+### Rules that must stay
+
+- **Never `confirm()` or `alert()` on the TV.** Nobody could close it from the phone. Put the question into the button (`sure`), then the phone asks it.
+- **One real click on the page for the TV is all a browser gets.** That is why Stash runs in a frame: the page with the click stays, so sound and full screen stay as well. Browsers see clicks from the phone as made by a script.
+- **The video must not notice anything** of a change in the queue, of a search or of a rating. The queue stands in the address, and `history.replace` changes it while the video plays on.
+- **A plain page of Stash becomes a TV only if somebody has switched that on** (`rmt-tabs` in this browser), and only the tab that is visible or plays.
+- **Passwords are never sent.** The phone asks for them to be typed at the TV.
+- **Whatever covers the page must show on the phone and must close from there.** Stash shows its release notes over the page after every update. They have a single button and ignore Escape.
+- **The phone's own lists ask Stash directly.** The TV has no part in them, so it can stay on its page.
+
+### The page of another plugin on the phone
+
+A plugin describes its page, and needs nothing else. It works in any order of loading, and does nothing if Remote Control is not installed:
+
+```js
+(window.StashRemoteParts = window.StashRemoteParts || []).push({
+  see: function () { return description or null; },    // null: this page is not open. Asked several times a second, so only read, never load or measure
+  do: function (name, value) { }                       // a button was pressed
+});
+```
+
+| In the description | |
+|---|---|
+| `id` | changes with every new question, so the phone slides the old one away |
+| `name`, `count` | the line at the top, left and right |
+| `title`, `text`, `note` | large, small, in a box |
+| `pic` or `pics: […]` | picture to swipe, or up to four next to each other. Each is an address or `{pic, or, label, tone}`. `or` is a second address, for the case that the first one does not load |
+| `swipe: {right, left, up, down}` | each `{do, v, label}`. The arrows of the Pad do the same |
+| `tap`, `main`, `back` | `{do, v}` for a tap on the picture, OK and Back on the Pad. With several pictures, `v` of a tap is the number of the picture, from 0 |
+| `video: true` | play, time bar and volume of the video on the page |
+| `tiles: [{do, v, pic, or, label, on, off, tone}]` | pictures to tap |
+| `list: [{do, v, label, note, on}]` | things to tick. With `one: true` only one of them counts |
+| `ask: {do, live, label, value, suggest, list, number, long}` | a text field. `live` gets every letter, `suggest: [{label, v}]` are suggestions below it, `list: [[value, text]]` makes it a choice |
+| `rows: [[button]]`, `foot: [button]` | buttons, `foot` stays at the lower edge. A button is `{do, v, label, icon, tone, off, sure, small}`: `tone` is `main`, `good`, `bad` or `quiet`, `sure` a question to ask first, `small` shows only the icon |
+| `{hint, icon, do, v, label}` | instead of all that: one line with a button, above whatever else is on |
+
+Addresses of pictures may be relative (then they come from the phone's Stash) or absolute (the host name of the TV is replaced by the phone's). Icons: the names in `ICONS` in `base.js`.
+
+Examples: `phoneCard` in `tag-review.js`, `body-quiz.js` and `image-duplicates.js`, `phone` in `swipe.js`, and the hint at the end of `beta-safe.js`.
+
+### Stash TV
+
+It runs unchanged. Its own events for gamepads (`stash-tv-gamepad-action`) do most things. `S.hook` listens to its requests to know what comes next. There is only "next" and "back", and Stash TV can lose one if several come at once, so a jump to a later video looks where it has come to rest and goes on from there. It has no queue that could be changed, so scenes put in between are kept in `S.later`, and at the end of the video Stash TV is opened again with them in front.
+
+### Stroker
+
+The phone shows Stroker's own remote page in a frame and gives it another way to the machine: `Stroker.remote.view` with `state`, `do` and `position`.
+
+### Tests
+
+`python tests/test_remote.py URL [part …]`: a real Stash, one browser as the TV and another one as the phone, in any combination of Firefox, Opera, Edge and Chrome. Its first lines explain what it needs. `tests/remote_fakes.js` answers for the services of Tag Review and Beta Safe. Checked by hand in real windows on an invisible desktop: full screen that stays while the pages change (Firefox), and the start without a click in kiosk mode (Firefox, Edge). Not covered: a real phone.
+
+### Debugging
+
+- `StashRemote.screen.state()` in the console of the page for the TV shows what the phone gets. `StashRemote.screen.do("next")` is the same as a press on the phone. `StashRemote.screen.debug = true` shows errors in the parts, which are otherwise silent.
+- `StashRemote.link.trouble` says why there is no connection.
+- Messages are visible in *Settings → Tasks* and in `{ jobQueue { description } }`, usually only for some milliseconds.

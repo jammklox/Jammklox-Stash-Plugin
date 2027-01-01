@@ -1,0 +1,11 @@
+{
+  "name": "Stash Remote",
+  "short_name": "Remote",
+  "start_url": "./",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#0e1317",
+  "theme_color": "#0e1317",
+  "icons": [{ "src": "icon.png", "sizes": "192x192", "type": "image/png", "purpose": "any" }]
+}

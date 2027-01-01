@@ -1,0 +1,42 @@
+/* Remote Control - on the TV and in Stash. Every class starts with rmt-. */
+#rmt-over { position: fixed; inset: 0; z-index: 2147483000; pointer-events: none; font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+#rmt-over .ico { width: 1.25em; height: 1.25em; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; flex: none; }
+#rmt-over .ico .full { fill: currentColor; }
+.rmt-say { position: absolute; top: 4vh; left: 50%; transform: translate(-50%, -8px); display: flex; align-items: center; gap: .55em; max-width: 80vw; padding: .5em .95em; border-radius: 2em; background: rgba(12, 17, 21, .86); color: #f2f6f9; font-size: clamp(17px, 2.5vmin, 34px); line-height: 1.3; font-variant-numeric: tabular-nums; opacity: 0; transition: opacity .18s, transform .18s; }
+.rmt-say.on { opacity: 1; transform: translate(-50%, 0); }
+.rmt-say span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rmt-say i { display: block; width: 7em; height: .3em; border-radius: 1em; background: rgba(255, 255, 255, .25); overflow: hidden; flex: none; }
+.rmt-say b { display: block; height: 100%; background: #48aff0; border-radius: inherit; }
+.rmt-black { position: absolute; inset: 0; background: #000; opacity: 0; visibility: hidden; cursor: none; outline: none; transition: opacity .35s, visibility 0s .35s; }
+.rmt-black.on { opacity: 1; visibility: visible; pointer-events: auto; transition: opacity .35s; }
+.rmt-ring { position: absolute; top: 0; left: 0; border-radius: 10px; border: 4px solid #48aff0; box-shadow: 0 0 0 3px rgba(0, 0, 0, .65), inset 0 0 0 2px rgba(0, 0, 0, .45); opacity: 0; transition: opacity .15s, transform .13s, width .13s, height .13s; }
+.rmt-ring.on { opacity: 1; }
+.rmt-point { position: absolute; top: 0; left: 0; width: clamp(28px, 4vmin, 54px); opacity: 0; transition: opacity .2s; }
+.rmt-point.on { opacity: 1; }
+.rmt-point svg { display: block; width: 100%; margin: -10% 0 0 -17%; fill: #fff; stroke: #10151a; stroke-width: 1.4; stroke-linejoin: round; filter: drop-shadow(0 1px 3px rgba(0, 0, 0, .6)); }
+.rmt-point i { position: absolute; top: 0; left: 0; width: 60px; height: 60px; margin: -30px; border-radius: 50%; border: 4px solid #48aff0; opacity: 0; }
+.rmt-point.tap i { animation: rmt-tap .4s ease-out; }
+@keyframes rmt-tap { from { transform: scale(.2); opacity: 1; } to { transform: scale(1); opacity: 0; } }
+
+/* The video fills the window. Dialogs of Stash (1050) stay above it. */
+html.rmt-fill, html.rmt-fill body { overflow: hidden !important; }
+html.rmt-fill .scene-player-container { position: fixed; inset: 0; z-index: 1040; width: 100vw; max-width: none; height: 100vh; margin: 0; padding: 0; background: #000; flex: none; }
+html.rmt-fill .scene-player-container .VideoPlayer, html.rmt-fill .scene-player-container .video-wrapper { width: 100%; height: 100%; max-height: none; min-height: 0; padding: 0; }
+html.rmt-fill .scene-player-container .scrubber-wrapper { display: none; }
+
+/* Stash's idle page on the TV */
+.rmt-idle { position: fixed; inset: 0; z-index: 1035; display: flex; align-items: center; justify-content: center; background: #0b0f13; color: #8fa0ad; text-align: center; }
+.rmt-idle b { display: block; color: #dfe7ec; font-size: 13vmin; font-weight: 300; line-height: 1.1; font-variant-numeric: tabular-nums; }
+.rmt-idle span { font-size: 2.6vmin; }
+body:has(.Lightbox) .rmt-idle > div { visibility: hidden; }
+
+/* Buttons in Stash */
+.rmt-entry .rmt-on { color: #48aff0; }
+.vjs-control-bar .rmt-cast { cursor: pointer; }
+.vjs-control-bar .rmt-cast svg { width: 1.7em; height: 1.7em; margin-top: .65em; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.rmt-take { display: flex; flex-direction: column; justify-content: center; gap: 12px; min-height: 56vw; padding: 20px; background: #10151a center / cover no-repeat; position: relative; }
+.rmt-take::before { content: ""; position: absolute; inset: 0; background: rgba(10, 14, 18, .62); }
+.rmt-take > * { position: relative; }
+.rmt-take button { min-height: 48px; font-size: 16px; }
+.rmt-take div { display: flex; gap: 12px; }
+.rmt-take div button { flex: 1; }
