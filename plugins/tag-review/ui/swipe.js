@@ -135,7 +135,28 @@
       h("button", { class: "tgr-round", title: T("Don't know (↑)", "Weiß nicht (↑)"), "aria-label": T("Don't know", "Weiß nicht"), onclick: function () { act("up"); } }, kit.icon("Question", "?")), h("button", { class: "tgr-round yes", title: T("Yes (→)", "Ja (→)"), "aria-label": T("Yes", "Ja"), onclick: function () { act("yes"); } }, kit.icon("Check", "✓"))));
     show(); send();
   }
+  /* The same question on the phone, for the plugin Remote Control (see phoneCard in tag-review.js). */
+  var phone = {
+    see: function () {
+      var c = cards[0], what = o.tag ? o.tag.name : o.perf ? o.perf.name : T("Everything mixed", "Alles gemischt"), undo = { do: "back", label: T("Back", "Zurück"), icon: "undo", small: true, off: !done.length };
+      function way(v, label, more) { return Object.assign({ do: "act", v: v, label: label }, more); }
+      if (!c) return { id: "none", name: what, text: busy ? T("Loading …", "Lädt …") : T("No more questions here.", "Hier gibt es keine Fragen mehr."), foot: busy ? null : [undo, { do: "any", label: T("Ask me anything", "Frag mich irgendwas"), tone: "main" }] };
+      return {
+        id: c.row + "-" + (c.tag || "p" + c.perf), name: what, count: T(num(tally.yes) + " yes, " + num(tally.no) + " no", num(tally.yes) + " ja, " + num(tally.no) + " nein"), pic: { pic: kit.moment(c), or: kit.thumb(c) }, video: !!(S.dialog && c.kind === 1),
+        title: c.perf ? T("Is this ", "Ist das ") + c.name + "?" : c.name + "?", text: kit.pc(c.p) + " %" + (c.more && c.more.length ? T(", stands for " + (c.more.length + 1) + " nearly identical ones", ", steht für " + (c.more.length + 1) + " fast gleiche") : ""),
+        tap: { do: "look" }, main: way("yes"), swipe: { right: way("yes", T("Yes", "Ja")), left: way("no", T("No", "Nein")), up: way("up", T("Don't know", "Weiß nicht")) },
+        foot: [undo, way("no", T("No", "Nein"), { icon: "x", tone: "bad" }), way("up", T("Don't know", "Weiß nicht"), { icon: "ask", small: true }), way("yes", T("Yes", "Ja"), { icon: "check", tone: "good" })]
+      };
+    },
+    do: function (n, v) {
+      var big = S.dialog;
+      kit.closeDialog();
+      if (n === "act") act(v); else if (n === "back") back(); else if (n === "any") { skip = []; set({ tag: null, perf: null, level: "mix" }); }
+      else if (n === "look" && !big && cards[0]) { kit.zoom(cards[0]); big = S.dialog.querySelector("video"); if (big) big.play().catch(function () { }); }
+    }
+  };
   return {
+    phone: phone,
     load: function () { cards = []; skip = []; tally = { yes: 0, no: 0 }; load(); }, again: function (undone) { if (!undone) { cards = []; skip = []; } load(); }, page: page, keep: true, hide: function () { root = stage = count = null; },
     key: function (k) {
       if (k === "arrowright" || k === "y" || k === "j") act("yes"); else if (k === "arrowleft" || k === "n") act("no"); else if (k === "arrowup" || k === "arrowdown" || k === " ") act("up"); else if (k === "u" || k === "backspace") back(); else return false;

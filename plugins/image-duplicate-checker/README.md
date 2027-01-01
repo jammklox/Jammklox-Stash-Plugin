@@ -60,6 +60,7 @@ On a large library this takes hours. Images that have no phash yet are skipped, 
 - **Keep this** (`K`) keeps the other copy. Tap **REMOVE** (`X`) to leave a copy untouched.
 - **Groups with more than two images** have a row of small pictures. Tap one to compare it with the kept image (`← →`). A swipe always decides the whole group.
 - The gear has the sort order, the keep rules, *Delete files from disk* and *What to merge*. They are the same settings as in the list.
+- **On the TV, with the phone in your hand:** the plugin [Remote Control](../remote) shows both pictures on the phone, with the same swipes, buttons and the undo.
 - On phones the browser goes to full screen where it can (not on iPhones). The button at the top switches it off for good.
 
 ### What a merge copies (toolbar → *What to merge*)
